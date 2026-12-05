@@ -329,3 +329,29 @@ public class SoundEffectTests
         Directory.Delete(dir, true);
     }
 }
+
+public class AutoCutTests
+{
+    [Fact]
+    public void AutoCut_CutsOnTheBeat_WithMusicUnder()
+    {
+        var v1 = Video(10, "a.mp4"); var v2 = Video(3, "b.mp4"); var pic = Image(); var song = Song(8);
+        var s = Session(v1, v2, pic, song);
+        var beats = Enumerable.Range(1, 15).Select(i => i * 0.5).ToList(); // 120 BPM
+        int n = s.AutoCut(new[] { v1.Id, v2.Id, pic.Id }, song.Id, beats, 2, TransitionType.CrossDissolve);
+        var main = s.Sequence.MainTrack!;
+        Assert.Equal(8, n);                                   // 8 s of music, a cut every second
+        Assert.Equal(8, main.Clips.Count);
+        Assert.All(main.Clips, c => Assert.Equal(S(1), c.Duration));
+        Assert.Equal(S(1) * 3, main.Clips[3].Start);           // cuts land on beats
+        Assert.True(main.Clips.Select(c => c.MediaId).Distinct().Count() == 3);
+        var v1Clips = main.Clips.Where(c => c.MediaId == v1.Id).ToList();
+        Assert.True(v1Clips.Select(c => c.SourceIn).Distinct().Count() == v1Clips.Count); // different moments each time
+        Assert.Contains(main.Clips, c => c.TransitionIn != null);
+        var music = s.Sequence.AudioTracks.SelectMany(t => t.Clips).Single();
+        Assert.Equal(song.Id, music.MediaId);
+        Assert.Equal(S(8), music.Duration);
+        s.Undo();
+        Assert.Empty(s.Sequence.MainTrack!.Clips);
+    }
+}

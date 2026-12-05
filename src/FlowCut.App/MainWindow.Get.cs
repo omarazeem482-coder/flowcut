@@ -39,6 +39,7 @@ public sealed partial class MainWindow
     private void BuildGetLibrary(StackPanel p)
     {
         p.Children.Add(ToolStrip());
+        BuildAutoCut(p);
         BuildBackgroundRemoval(p);
         BuildSmartCuts(p);
         BuildAudioTools(p);
@@ -464,6 +465,53 @@ public sealed partial class MainWindow
         var file = await picker.PickSaveFileAsync();
         if (file == null) return;
         await File.WriteAllTextAsync(file.Path, Captions.ToSrt(caps));
+    }
+
+    // ---------------------------------------------------------------- AutoCut
+
+    private void BuildAutoCut(StackPanel p)
+    {
+        var body = Body(Group(p, "AutoCut", "Pick clips and a song — FlowCut edits them together on the beat.", open: true));
+        body.Children.Add(new Button { Content = "Make an AutoCut…", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch }
+            .Also(b => b.Click += async (_, _) => await AutoCutDialogAsync()));
+    }
+
+    private async Task AutoCutDialogAsync()
+    {
+        var shots = _library.Items.Where(i => i.Asset.HasVideo).ToList();
+        var songs = _library.Items.Where(i => i.Asset.HasAudio && !i.Asset.IsStill).ToList();
+        if (shots.Count == 0 || songs.Count == 0) { ShowMessage("AutoCut", "Import some videos or pictures and a song first (the Media tab or the Download tab)."); return; }
+        var panel = new StackPanel { Spacing = 8, MinWidth = 380 };
+        panel.Children.Add(new TextBlock { Text = "Clips", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        var checks = new StackPanel { Spacing = 2 };
+        foreach (var it in shots) checks.Children.Add(new CheckBox { Content = it.Name, Tag = it.Asset.Id, IsChecked = true });
+        panel.Children.Add(new ScrollViewer { Content = checks, MaxHeight = 220 });
+        var song = Ui.Combo(songs.Select(i => (i.Asset.Id, i.Name)), songs.FirstOrDefault(i => i.Asset.Kind == MediaKind.Audio)?.Asset.Id ?? songs[0].Asset.Id);
+        panel.Children.Add(Ui.Row("Song", song));
+        var pace = Ui.Combo(new[] { (1, "Fast — every beat"), (2, "Medium — every 2 beats"), (4, "Relaxed — every bar") }, 2);
+        panel.Children.Add(Ui.Row("Pace", pace));
+        var tr = Ui.Combo(new[] { ((TransitionType?)null, "Hard cuts"), (TransitionType.Flash, "Flash"), (TransitionType.ZoomPunch, "Zoom punch"), (TransitionType.WhipPan, "Whip pan"), (TransitionType.CrossDissolve, "Dissolve") }, (TransitionType?)TransitionType.ZoomPunch);
+        panel.Children.Add(Ui.Row("Every 4th cut", tr));
+        var d = new ContentDialog
+        {
+            Title = "AutoCut", Content = panel, PrimaryButtonText = "Make it", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme,
+        };
+        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        var ids = checks.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (Guid)c.Tag).ToList();
+        if (ids.Count == 0) return;
+        var musicId = Ui.Selected<Guid>(song);
+        int every = Math.Max(1, Ui.Selected<int>(pace));
+        var transition = Ui.Selected<TransitionType?>(tr);
+        var music = _session.Project.FindMedia(musicId)!;
+        await RunJob("AutoCut", async ct =>
+        {
+            JobProgress("Listening for the beat…", null);
+            var env = await MediaAnalyzer.EnvelopeAsync(music.Path, 0, Sec(music.Duration), 100, ct);
+            var (beats, bpm) = BeatDetector.Detect(env, 100);
+            int n = _session.AutoCut(ids, musicId, beats, every, transition);
+            return n == 0 ? "Couldn't make an edit — the clips may be too short for this pace." : $"Made {n} cuts on the beat ({bpm:0} BPM). Undo with Ctrl+Z.";
+        });
     }
 
     // ---------------------------------------------------------------- background removal

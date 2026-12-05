@@ -581,6 +581,65 @@ public sealed class EditorSession
         return true;
     });
 
+    /// <summary>
+    /// AutoCut: lays the given clips on the main track, cut on the music's beats (every <paramref name="beatsPerCut"/> beats),
+    /// with the music underneath. Each shot uses a different part of its video; pictures can be any length.
+    /// Appends after whatever is already on the main track. Returns the number of shots placed.
+    /// </summary>
+    public int AutoCut(IReadOnlyList<Guid> mediaIds, Guid musicId, IReadOnlyList<double> beats, int beatsPerCut, TransitionType? transition = null)
+    {
+        int placed = 0;
+        Execute("AutoCut", (ed, seq) =>
+        {
+            var music = Project.FindMedia(musicId);
+            var shots = mediaIds.Select(Project.FindMedia).Where(m => m is { HasVideo: true }).Select(m => m!).ToList();
+            var main = seq.MainTrack;
+            if (music == null || shots.Count == 0 || main == null || main.Locked) return false;
+            long start = main.End;
+            long musicLen = music.Duration;
+            // Cut points: the beat grid, every N beats, starting at 0.
+            var cuts = new List<long> { 0 };
+            var grid = beats.Where(b => b > 0.05).Select(Flicks.FromSeconds).Where(t => t < musicLen).ToList();
+            for (int i = Math.Max(1, beatsPerCut) - 1; i < grid.Count; i += Math.Max(1, beatsPerCut)) cuts.Add(grid[i]);
+            if (cuts.Count < 2) for (long t = Flicks.FromSeconds(2); t < musicLen; t += Flicks.FromSeconds(2)) cuts.Add(t); // no beat found: every 2 s
+            cuts.Add(musicLen);
+            cuts = cuts.Distinct().OrderBy(t => t).ToList();
+            int next = 0;
+            for (int k = 0; k + 1 < cuts.Count; k++)
+            {
+                long len = seq.Rate.Snap(cuts[k + 1]) - seq.Rate.Snap(cuts[k]);
+                if (len < seq.Rate.FrameDuration * 2) continue;
+                // The next shot that is long enough (pictures always are).
+                MediaAsset? m = null;
+                for (int tries = 0; tries < shots.Count; tries++)
+                {
+                    var cand = shots[(next + tries) % shots.Count];
+                    if (cand.IsStill || cand.Duration >= len) { m = cand; next = (next + tries + 1) % shots.Count; break; }
+                }
+                if (m == null) continue;
+                var c = ed.CreateClip(m, start + seq.Rate.Snap(cuts[k]));
+                c.Duration = len;
+                if (!m.IsStill)
+                {
+                    // A different moment each time the same video comes back.
+                    double frac = (placed * 0.381966) % 1;
+                    c.SourceIn = seq.Rate.Snap((long)((m.Duration - len) * frac));
+                }
+                else AnimationPresets.Apply(c, "zoom", AnimPhase.In, len / 3, seq.Width, seq.Height); // gentle move on stills
+                if (transition is TransitionType tt && placed > 0 && placed % 4 == 0)
+                    c.TransitionIn = new Transition { Type = tt, Duration = Math.Min(len / 2, Flicks.FromSeconds(0.4)) };
+                if (ed.Insert(main, c, ripple: false)) placed++;
+            }
+            if (placed == 0) return false;
+            var song = ed.CreateClip(music, start);
+            song.Duration = Math.Min(musicLen, main.End - start);
+            song.FadeOut = Math.Min(Flicks.FromSeconds(1.5), song.Duration / 4);
+            ed.Insert(ed.FindOrCreateFreeTrack(TrackKind.Audio, song.Start, song.End, skipMain: true), song, ripple: false);
+            return true;
+        });
+        return placed;
+    }
+
     /// <summary>Applies a one-click filter (look) to a clip, replacing its previous filter; null removes it.</summary>
     public bool ApplyFilter(Guid clipId, string? filterId) => Execute(filterId == null ? "Remove filter" : "Filter: " + filterId, (_, seq) =>
     {
