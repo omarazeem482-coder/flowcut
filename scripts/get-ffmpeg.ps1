@@ -43,7 +43,8 @@ try {
         if (-not $found) { throw "$exe not found in the archive" }
         Copy-Item $found.FullName -Destination $dest -Force
     }
-    & (Join-Path $dest "ffmpeg.exe") -hide_banner -version | Select-Object -First 1
+    # Show the version (skipped when the build is for another CPU, e.g. ARM64 on an x64 machine).
+    try { & (Join-Path $dest "ffmpeg.exe") -hide_banner -version | Select-Object -First 1 } catch { Write-Host "ffmpeg.exe copied (not runnable on this CPU)." }
     Write-Host "FFmpeg is ready in $dest" -ForegroundColor Green
 }
 finally {

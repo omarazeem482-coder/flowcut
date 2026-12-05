@@ -18,7 +18,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
-using Windows.System;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace FlowCut.App;
 
@@ -511,7 +511,7 @@ public sealed partial class MainWindow : Window
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppPaths.ShortcutsFile) { UseShellExecute = true });
 
     private async void LogFolder_Click(object sender, RoutedEventArgs e) =>
-        await Launcher.LaunchFolderPathAsync(AppPaths.Root);
+        await Windows.System.Launcher.LaunchFolderPathAsync(AppPaths.Root);
 
     private void ShortcutHelp_Click(object sender, RoutedEventArgs e)
     {
