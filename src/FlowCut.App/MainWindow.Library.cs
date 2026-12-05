@@ -100,6 +100,53 @@ public sealed partial class MainWindow
         p.Children.Add(g);
 
         BuildFontGallery(p);
+        BuildFontLibrary(p);
+    }
+
+    private static IReadOnlyList<FlowCut.Media.FontLibrary.Entry>? _fontCatalog;
+
+    /// <summary>The whole Google Fonts library, searchable; a click downloads and installs a family.</summary>
+    private void BuildFontLibrary(StackPanel p)
+    {
+        try { _fontCatalog ??= FlowCut.Media.FontLibrary.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Assets", "fontcatalog.json"))); }
+        catch (Exception) { return; }
+        p.Children.Add(Ui.Header($"Font library ({_fontCatalog.Count:N0})"));
+        p.Children.Add(Note("Every Google font. Search, then click to download it (free, OFL). New fonts appear everywhere after FlowCut restarts."));
+        var search = new AutoSuggestBox { PlaceholderText = "Search fonts (e.g. bold, script, Roboto)", QueryIcon = new SymbolIcon(Symbol.Find) };
+        var results = new StackPanel { Spacing = 2 };
+        void Show(string q)
+        {
+            results.Children.Clear();
+            var hits = _fontCatalog!.Where(e => q.Length == 0 || e.Family.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(60).ToList();
+            foreach (var e in hits)
+            {
+                var entry = e;
+                bool installed = Directory.Exists(Path.Combine(FlowCut.Media.FontLibrary.Folder, e.Package)) && Directory.GetFiles(Path.Combine(FlowCut.Media.FontLibrary.Folder, e.Package), "*.ttf").Length > 0;
+                var b = new Button
+                {
+                    Content = new TextBlock { Text = (installed ? "✓ " : "⬇ ") + e.Family, FontFamily = installed ? new Microsoft.UI.Xaml.Media.FontFamily(e.Family) : null, FontSize = 15 },
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                };
+                b.Click += (_, _) => _ = RunJob("Get font", async ct =>
+                {
+                    JobProgress($"Downloading {entry.Family}…", null);
+                    var files = await FlowCut.Media.FontLibrary.DownloadAsync(entry, ct);
+                    await Task.Run(() => FontInstaller.InstallFiles(files), ct);
+                    var family = FlowCut.Core.Text.FontNames.Read(files[0])?.Family ?? entry.Family;
+                    if (_session.Selected is (Track, Clip { Kind: ClipKind.Text } tc)) _session.UpdateClip(tc.Id, "Font", c => { c.Text!.Font = family; c.Text.Bold = false; });
+                    else _session.AddGenerated(ClipKind.Text, null, c => { c.Text!.Text = entry.Family; c.Text.Font = family; c.Text.Bold = false; c.Name = entry.Family; });
+                    Show(search.Text.Trim());
+                    return null;
+                }, needsFfmpeg: false);
+                results.Children.Add(b);
+            }
+            if (hits.Count == 0) results.Children.Add(Note("No fonts match."));
+        }
+        search.TextChanged += (_, a) => { if (a.Reason == AutoSuggestionBoxTextChangeReason.UserInput) Show(search.Text.Trim()); };
+        p.Children.Add(ToolStrip());
+        p.Children.Add(search);
+        p.Children.Add(new ScrollViewer { Content = results, MaxHeight = 420 });
+        Show("");
     }
 
     /// <summary>Every bundled font, shown in itself. Click: change the selected text's font, or add new text in that font.</summary>

@@ -228,3 +228,36 @@ public class StabilizeTests
         Fixtures.Delete(outPath);
     }
 }
+
+public class FontLibraryTests
+{
+    private static string Catalog()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !File.Exists(Path.Combine(d.FullName, "src", "FlowCut.App", "Assets", "fontcatalog.json"))) d = d.Parent;
+        d ??= new DirectoryInfo(Environment.GetEnvironmentVariable("FLOWCUT_REPO") ?? ".");
+        return File.ReadAllText(Path.Combine(d.FullName, "src", "FlowCut.App", "Assets", "fontcatalog.json"));
+    }
+
+    [Fact]
+    public void Catalog_HasTheWholeLibrary_AndPicksWeights()
+    {
+        var all = FontLibrary.Parse(Catalog());
+        Assert.True(all.Count > 1500, $"{all.Count} families");
+        Assert.Contains(all, e => e.Family == "Bebas Neue");
+        var files = new[] { "A_400Regular.ttf", "A_400Regular_Italic.ttf", "A_700Bold.ttf", "A_300Light.ttf", "A_900Black.ttf" };
+        Assert.Equal(new[] { "A_400Regular.ttf", "A_700Bold.ttf", "A_900Black.ttf" }, files.Where(f => FontLibrary.Wanted(f, files)).ToArray());
+        Assert.True(FontLibrary.Wanted("B_300Light.ttf", new[] { "B_300Light.ttf" })); // only one weight: keep it
+    }
+
+    [Fact]
+    public async Task Download_GetsRealFontFiles()
+    {
+        var e = FontLibrary.Parse(Catalog()).First(x => x.Family == "Bangers");
+        List<string> files;
+        try { files = await FontLibrary.DownloadAsync(e, default); }
+        catch (HttpRequestException) { return; } // no internet on this machine
+        Assert.NotEmpty(files);
+        Assert.Equal("Bangers", FlowCut.Core.Text.FontNames.Read(files[0])!.Family);
+    }
+}

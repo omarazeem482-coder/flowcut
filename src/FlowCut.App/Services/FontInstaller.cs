@@ -24,16 +24,25 @@ public static class FontInstaller
         (Directory.Exists(BundleDir) ? Directory.GetFiles(BundleDir, "*.ttf") : Array.Empty<string>())
             .Select(FontNames.Read).Where(n => n != null).Select(n => n!.Family).Distinct().OrderBy(f => f).ToList();
 
+    /// <summary>Installs downloaded font files for this user. Returns how many were newly installed.</summary>
+    public static int InstallFiles(IEnumerable<string> files) => Install(files.ToList());
+
     /// <summary>Copies and registers any bundled font that isn't installed yet. Returns how many were newly installed.</summary>
     public static int InstallBundled()
     {
         if (!OperatingSystem.IsWindows() || !Directory.Exists(BundleDir)) return 0;
+        return Install(Directory.GetFiles(BundleDir, "*.ttf").ToList());
+    }
+
+    private static int Install(List<string> sources)
+    {
+        if (!OperatingSystem.IsWindows()) return 0;
         int added = 0;
         try
         {
             Directory.CreateDirectory(UserFontsDir);
             using var key = Registry.CurrentUser.CreateSubKey(RegKey);
-            foreach (var src in Directory.GetFiles(BundleDir, "*.ttf"))
+            foreach (var src in sources)
             {
                 var names = FontNames.Read(src);
                 if (names == null) continue;

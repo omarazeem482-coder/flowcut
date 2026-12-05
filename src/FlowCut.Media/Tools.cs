@@ -584,3 +584,67 @@ public static class StillCutout
         if (p.ExitCode != 0) throw new InvalidOperationException("Couldn't save the cut-out picture: " + err);
     }
 }
+
+/// <summary>
+/// The Google Fonts library (about 1,900 families, OFL/Apache licensed), downloaded on demand from the npm registry
+/// (the @expo-google-fonts packages carry the original .ttf files). Regular, Bold and Black weights are kept.
+/// </summary>
+public static class FontLibrary
+{
+    public sealed record Entry(string Package, string Family, string Version);
+
+    public static IReadOnlyList<Entry> Parse(string catalogJson)
+    {
+        using var doc = JsonDocument.Parse(catalogJson);
+        return doc.RootElement.EnumerateArray().Select(e => new Entry(e.GetProperty("p").GetString()!, e.GetProperty("f").GetString()!, e.TryGetProperty("v", out var v) ? v.GetString() ?? "" : "")).ToList();
+    }
+
+    public static string Folder => Directory.CreateDirectory(Path.Combine(ToolLocator.ToolsDir, "..", "Fonts")).FullName;
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
+
+    /// <summary>Which files of a package to keep: upright Regular/Bold/Black (or the only weight there is).</summary>
+    public static bool Wanted(string fileName, IReadOnlyCollection<string> all)
+    {
+        if (!fileName.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) || fileName.Contains("Italic", StringComparison.OrdinalIgnoreCase)) return false;
+        bool any = all.Any(f => f.Contains("_400Regular") || f.Contains("_700Bold") || f.Contains("_900Black"));
+        return !any || fileName.Contains("_400Regular") || fileName.Contains("_700Bold") || fileName.Contains("_900Black");
+    }
+
+    /// <summary>Downloads a family's fonts into <see cref="Folder"/>; returns the .ttf paths (already there = no download).</summary>
+    public static async Task<List<string>> DownloadAsync(Entry e, CancellationToken ct)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Folder, e.Package)).FullName;
+        var have = Directory.GetFiles(dir, "*.ttf").ToList();
+        if (have.Count > 0) return have;
+        Http.DefaultRequestHeaders.UserAgent.TryParseAdd("FlowCut/1.0");
+        var meta = await Http.GetStringAsync($"https://registry.npmjs.org/@expo-google-fonts/{e.Package}/latest", ct);
+        string tarball;
+        using (var doc = JsonDocument.Parse(meta)) tarball = doc.RootElement.GetProperty("dist").GetProperty("tarball").GetString()!;
+        var bytes = await Http.GetByteArrayAsync(tarball, ct);
+        // .tgz → entries; collect the .ttf files first so we can pick weights.
+        var files = new Dictionary<string, byte[]>();
+        using (var gz = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress))
+        using (var tar = new System.Formats.Tar.TarReader(gz))
+        {
+            System.Formats.Tar.TarEntry? te;
+            while ((te = tar.GetNextEntry()) != null)
+            {
+                if (te.DataStream == null || !te.Name.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)) continue;
+                using var ms = new MemoryStream();
+                te.DataStream.CopyTo(ms);
+                files[Path.GetFileName(te.Name)] = ms.ToArray();
+            }
+        }
+        var names = files.Keys.ToList();
+        var res = new List<string>();
+        foreach (var (name, data) in files.Where(f => Wanted(f.Key, names)))
+        {
+            var path = Path.Combine(dir, name);
+            await File.WriteAllBytesAsync(path, data, ct);
+            res.Add(path);
+        }
+        if (res.Count == 0) throw new InvalidOperationException($"{e.Family} has no usable font files.");
+        return res;
+    }
+}
