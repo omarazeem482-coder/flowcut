@@ -227,6 +227,25 @@ public sealed partial class MainWindow
 
     private void BuildElementsLibrary(StackPanel p)
     {
+        p.Children.Add(Ui.Header("Stickers"));
+        p.Children.Add(Note("Click to drop a sticker at the playhead. It pops in; drag it on the preview."));
+        var stickers = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 52, ItemHeight = 52 };
+        foreach (var emo in new[] { "😂", "😍", "🔥", "💯", "😎", "🤯", "😭", "🥳", "👀", "👏", "🙌", "👍", "❤️", "💔", "✨", "⭐", "⚡", "💥", "🎉", "🎵",
+                                    "📌", "➡️", "⬇️", "✅", "❌", "❓", "❗", "💡", "🚀", "🏆", "💰", "📈", "🤔", "😱", "🙏", "💀", "🤡", "🥶", "😴", "👑" })
+        {
+            var b = new Button { Content = new TextBlock { Text = emo, FontSize = 24, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe UI Emoji") }, Margin = new Thickness(0, 0, 4, 4), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            b.Click += (_, _) =>
+            {
+                var c = _session.AddGenerated(ClipKind.Text, null, x =>
+                {
+                    x.Text!.Text = emo; x.Text.Font = "Segoe UI Emoji"; x.Text.Size = 240; x.Text.Bold = false; x.Text.Shadow = false; x.Name = "Sticker " + emo;
+                }, 3 * Flicks.PerSecond);
+                if (c != null) _session.ApplyAnimation(c.Id, "pop", AnimPhase.In, 0.35);
+            };
+            stickers.Children.Add(b);
+        }
+        p.Children.Add(stickers);
+
         p.Children.Add(Ui.Header("Sound effects"));
         p.Children.Add(Note("Click to drop a sound at the playhead. Made by FlowCut — free to use anywhere."));
         var sfx = TileGrid();

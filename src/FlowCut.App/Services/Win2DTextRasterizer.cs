@@ -73,7 +73,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             float maxW = width * 0.9f;
             var fill = ParseColor(t.Color);
             var lines = t.Text.Replace("\r", "").Split('\n');
-            using var full = new CanvasTextLayout(ds, t.Text.Replace("\r", ""), format, maxW, height);
+            using var full = new CanvasTextLayout(ds, t.Text.Replace("\r", ""), format, maxW, height) { Options = CanvasDrawTextOptions.EnableColorFont }; // emoji in colour
             var bounds = full.LayoutBounds;
             float ox = (width - maxW) / 2f, oy = (float)((height - bounds.Height) / 2);
 
@@ -94,7 +94,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                     double u = Math.Clamp(progress * lines.Length - i, 0, 1);
                     double e = Animation.Ease(EasingKind.EaseOut, u);
                     if (u <= 0) continue;
-                    using var lt = new CanvasTextLayout(ds, lines[i], format, maxW, lineH * 2);
+                    using var lt = new CanvasTextLayout(ds, lines[i], format, maxW, lineH * 2) { Options = CanvasDrawTextOptions.EnableColorFont };
                     DrawLayout(ds, lt, t, scale, new Vector2(ox, oy + i * lineH + (float)((1 - e) * lineH * 0.6)), fill, (float)e);
                 }
             }
@@ -197,7 +197,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                 case TextAnimator.WaveLoop: dy = (float)(Math.Sin(progress * 5 - i * 0.55) * size * 0.12); break;
             }
             if (op <= 0.003f || sc <= 0.003f) continue;
-            using var unit = new CanvasTextLayout(ds, text.Substring(start, len), unitFormat, 100000, 100000);
+            using var unit = new CanvasTextLayout(ds, text.Substring(start, len), unitFormat, 100000, 100000) { Options = CanvasDrawTextOptions.EnableColorFont };
             var pos = new Vector2(origin.X + (float)r.X, origin.Y + (float)r.Y);
             var centre = pos + new Vector2((float)r.Width / 2, (float)r.Height / 2);
             var old = ds.Transform;
