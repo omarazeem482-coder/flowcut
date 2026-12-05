@@ -472,6 +472,34 @@ public sealed partial class MainWindow
                 };
                 body.Children.Add(Ui.Row("LUT file", browse));
             }
+            if (fx.Type == EffectType.CustomShader)
+            {
+                var fxId = fx.Id;
+                var code = new TextBox
+                {
+                    Text = fx.Shader ?? Services.ShaderHost.Example, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 180, MaxHeight = 360,
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsSpellCheckEnabled = false,
+                };
+                ScrollViewer.SetHorizontalScrollBarVisibility(code, ScrollBarVisibility.Auto);
+                var err = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 120, 100)) };
+                var presets = new ComboBox { PlaceholderText = "Start from an example…", HorizontalAlignment = HorizontalAlignment.Stretch };
+                foreach (var (n, _) in Services.ShaderHost.Presets) presets.Items.Add(n);
+                presets.SelectionChanged += (_, _) => { if (presets.SelectedIndex >= 0) code.Text = Services.ShaderHost.Presets[presets.SelectedIndex].Code; };
+                var run = new Button { Content = "Compile and apply", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+                run.Click += async (_, _) =>
+                {
+                    var src = code.Text;
+                    var e = await Task.Run(() => Services.ShaderHost.Check(src));
+                    err.Text = e ?? "";
+                    if (e == null) _session.UpdateEffect(id, fxId, "Edit shader", x => x.Shader = src);
+                };
+                body.Children.Add(presets);
+                body.Children.Add(code);
+                body.Children.Add(run);
+                body.Children.Add(err);
+                body.Children.Add(Note("Write float4 effect(float4 color, float2 uv). Use pixel(uv) to read any spot, and time, amount, param1, param2, size. GLSL names (vec2, mix, fract) work too."));
+                if (fx.Shader == null) _ = Task.Run(() => Services.ShaderHost.Check(code.Text)); // warm the compiler
+            }
             var head = new Grid { ColumnSpacing = 2 };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

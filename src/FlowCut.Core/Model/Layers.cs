@@ -259,7 +259,7 @@ public enum EffectType
 {
     GaussianBlur, DirectionalBlur, RadialBlur, Glow, Sharpen, ChromaticAberration, Vhs, FilmGrain, Shake,
     WaveWarp, Vignette, LensFlare, ColorCorrect, ColorWheels, Curves, HslSecondary, Lut, ChromaKey, LumaKey, Invert, Mosaic,
-    DropShadow,
+    DropShadow, CustomShader,
 }
 
 public sealed class Effect
@@ -270,6 +270,8 @@ public sealed class Effect
     public Dictionary<string, double> Params { get; set; } = new();
     /// <summary>.cube file for the LUT effect.</summary>
     public string? LutPath { get; set; }
+    /// <summary>Pixel shader code for the custom shader effect (HLSL; GLSL-style names also work).</summary>
+    public string? Shader { get; set; }
     public Effect Clone() { var e = (Effect)MemberwiseClone(); e.Params = new(Params); return e; }
 
     public static Effect Create(EffectType t)
@@ -306,6 +308,7 @@ public static class EffectCatalog
         new(EffectType.ChromaticAberration, "Chromatic aberration", "Stylize", new[] { P("amount", "Amount (px)", 0, 40, 6, 0.5), P("angle", "Angle (°)", -180, 180, 0, 1) }),
         new(EffectType.Mosaic, "Mosaic", "Stylize", new[] { P("size", "Block size (px)", 2, 120, 16, 1) }),
         new(EffectType.Invert, "Invert", "Stylize", new[] { P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.CustomShader, "Custom shader", "Stylize", new[] { P("amount", "Amount", 0, 1, 1, 0.01), P("param1", "Param 1", -10, 10, 1, 0.01), P("param2", "Param 2", -10, 10, 0, 0.01) }),
         new(EffectType.DropShadow, "Drop shadow", "Stylize", new[] { P("distance", "Distance (px)", 0, 300, 14, 1), P("angle", "Angle (°)", 0, 360, 135, 1), P("softness", "Softness (px)", 0, 120, 12, 0.5), P("opacity", "Opacity", 0, 1, 0.6, 0.01) }),
         new(EffectType.Shake, "Camera shake", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 20, 1), P("frequency", "Frequency (Hz)", 0.1, 30, 6, 0.1), P("rotation", "Rotation (°)", 0, 20, 1.5, 0.1) }),
         new(EffectType.WaveWarp, "Wave warp", "Distort", new[] { P("amplitude", "Amplitude (px)", 0, 100, 10, 0.5), P("wavelength", "Wavelength (px)", 5, 800, 120, 1), P("speed", "Speed", 0, 10, 1, 0.1) }),

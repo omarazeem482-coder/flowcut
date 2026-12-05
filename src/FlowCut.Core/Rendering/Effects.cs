@@ -11,6 +11,12 @@ namespace FlowCut.Core.Rendering;
 /// </summary>
 public static class EffectEngine
 {
+    /// <summary>
+    /// Runs a custom pixel shader on a frame (set by the app, which compiles HLSL for the graphics card).
+    /// Arguments: frame, shader code, time (s), amount, param1, param2. Null result = leave the frame as is.
+    /// </summary>
+    public static Func<BgraFrame, string, double, double, double, double, BgraFrame?>? ShaderHost { get; set; }
+
     public static BgraFrame Apply(BgraFrame f, IReadOnlyList<ResolvedEffect> effects, double srcPerSeqPx, Layer layer, CompositeContext ctx)
     {
         double t = ctx.TimeSeconds;
@@ -34,6 +40,9 @@ public static class EffectEngine
                 case EffectType.ColorWheels: Wheels(f, e); break;
                 case EffectType.Curves: Curves(f, e); break;
                 case EffectType.HslSecondary: Hsl(f, e["hue"], e["range"], e["hueShift"], e["saturation"], e["lightness"]); break;
+                case EffectType.CustomShader:
+                    if (!string.IsNullOrWhiteSpace(e.Shader) && ShaderHost?.Invoke(f, e.Shader!, t, e["amount"], e["param1"], e["param2"]) is { } shaded) f = shaded;
+                    break;
                 case EffectType.Lut: if (e.LutPath != null && CubeLut.Load(e.LutPath) is { } lut) ApplyLut(f, lut, e["intensity"]); break;
                 case EffectType.ChromaKey: ChromaKey(f, e["keyR"], e["keyG"], e["keyB"], e["tolerance"], e["softness"], e["spill"]); break;
                 case EffectType.LumaKey: LumaKey(f, e["threshold"], e["softness"], e["invert"] >= 0.5); break;

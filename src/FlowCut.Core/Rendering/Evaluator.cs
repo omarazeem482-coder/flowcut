@@ -46,6 +46,7 @@ public readonly record struct Affine(double A, double B, double C, double D, dou
 /// <summary>An effect with its parameter values resolved at the current time.</summary>
 public sealed record ResolvedEffect(EffectType Type, IReadOnlyDictionary<string, double> P, string? LutPath)
 {
+    public string? Shader { get; init; }
     public double this[string name] => P.TryGetValue(name, out var v) ? v : EffectCatalog.Get(Type).Default(name);
 }
 
@@ -231,7 +232,7 @@ public static class FrameEvaluator
             var info = EffectCatalog.Get(fx.Type);
             var vals = new Dictionary<string, double>();
             foreach (var p in info.Params) vals[p.Name] = Animation.Value(c, Prop.Effect(fx.Id, p.Name), lt);
-            var r = new ResolvedEffect(fx.Type, vals, fx.LutPath);
+            var r = new ResolvedEffect(fx.Type, vals, fx.LutPath) { Shader = fx.Shader };
             if (fx.Type == EffectType.Shake)
             {
                 // Camera shake moves the layer instead of filtering pixels.

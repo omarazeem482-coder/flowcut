@@ -32,6 +32,7 @@ public partial class App : Application
         // Zip users (or anyone missing a font): install in the background; new fonts show up after a restart.
         _ = Task.Run(FontInstaller.InstallBundled);
         Notifications.Initialize();
+        ShaderHost.Install();
         MainWindowInstance = new MainWindow();
         MainWindowInstance.Activate();
         // A .flow file passed on the command line (double-click / "Open with").
