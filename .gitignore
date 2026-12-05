@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+*.user
+publish/
+src/FlowCut.App/ffmpeg/*.exe
+TestResults/
+dist/
+.dotnet/

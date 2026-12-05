@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- FFmpeg backends. Phase 1 drives ffmpeg/ffprobe as child processes over pipes:
+       crash-isolated and easy to test. Phase 2 adds an in-process FFmpeg.AutoGen backend
+       with D3D11VA zero-copy behind the same Core interfaces. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>FlowCut.Media</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FlowCut.Core\FlowCut.Core.csproj" />
+    <InternalsVisibleTo Include="FlowCut.Media.Tests" />
+  </ItemGroup>
+</Project>
