@@ -2,6 +2,7 @@ using System.Numerics;
 using FlowCut.Core.Editing;
 using FlowCut.Core.Model;
 using FlowCut.Core.Rendering;
+using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
