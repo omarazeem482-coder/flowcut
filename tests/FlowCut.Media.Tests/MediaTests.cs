@@ -307,3 +307,88 @@ public class EndToEndExportTests
         }
     }
 }
+
+public class Phase2ExportTests
+{
+    private static async Task<(EditorSession s, MediaAsset red)> Project()
+    {
+        var red = await Fixtures.Probe("red.mp4");
+        var s = new EditorSession();
+        s.SetCanvas(160, 90);
+        s.AddMedia(red);
+        var c = s.AddToTimeline(red.Id)!;
+        // Fade the audio out with keyframes, and play the clip backwards.
+        s.UpdateClip(c.Id, "anim", x =>
+        {
+            Animation.SetKey(x, Prop.Volume, 0, 1, 0).Easing = EasingKind.Linear;
+            Animation.SetKey(x, Prop.Volume, Flicks.FromSeconds(2), 0, 0);
+            Animation.SetKey(x, Prop.Scale, 0, 0.5, 0);
+            Animation.SetKey(x, Prop.Scale, Flicks.FromSeconds(2), 1, 0);
+            x.Reverse = true;
+        });
+        var shape = s.AddGenerated(ClipKind.Shape, 0, c => c.Shape!.Fill = "#00FF00", Flicks.FromSeconds(2))!;
+        s.AddEffect(shape.Id, EffectType.GaussianBlur);
+        return (s, red);
+    }
+
+    private static async Task<string> Export(EditorSession s, VideoCodec codec, string ext)
+    {
+        var outPath = Path.Combine(Path.GetTempPath(), $"flowcut-p2-{Guid.NewGuid():N}{ext}");
+        var settings = new ExportSettings { Width = 160, Height = 90, Rate = FrameRate.Fps30, Codec = codec, VideoMbps = 1, AudioKbps = 96, OutputPath = outPath, Encoder = EncoderPreference.Software };
+        using var src = new FfmpegFrameReader { HardwareDecode = false };
+        using var sink = await FfmpegEncoderSink.CreateAsync(settings);
+        await ExportJob.RunAsync(s.Snapshot(), settings, src, new CpuCompositor(), sink, null, CancellationToken.None);
+        return outPath;
+    }
+
+    [FfmpegFact]
+    public async Task VolumeKeyframes_Reverse_Shapes_Effects_ExportToMp4()
+    {
+        var (s, _) = await Project();
+        var path = await Export(s, VideoCodec.H264, ".mp4");
+        var info = await new FfprobeMediaProbe().ProbeAsync(path);
+        Assert.True(info.HasAudio);
+        Assert.InRange(Flicks.ToSeconds(info.Duration), 1.9, 2.15);
+        // The volume envelope reaches silence by the end.
+        using var ar = new FfmpegAudioReader();
+        var buf = new float[2400 * 2];
+        ar.Read(info, Guid.NewGuid(), Flicks.FromSeconds(0.1), buf, 2400);
+        double start = buf.Max(Math.Abs);
+        using var ar2 = new FfmpegAudioReader();
+        ar2.Read(info, Guid.NewGuid(), Flicks.FromSeconds(1.9), buf, 2400);
+        double end = buf.Max(Math.Abs);
+        Assert.True(start > 0.05 && end < start * 0.25, $"start {start}, end {end}");
+        File.Delete(path);
+    }
+
+    [FfmpegFact]
+    public async Task Gif_And_PngSequence_And_AlphaFormats_Export()
+    {
+        var (s, _) = await Project();
+        var gif = await Export(s, VideoCodec.Gif, ".gif");
+        Assert.True(new FileInfo(gif).Length > 1000);
+        File.Delete(gif);
+
+        var png = await Export(s, VideoCodec.PngSequence, ".png");
+        var dir = Path.GetDirectoryName(png)!;
+        var frames = Directory.GetFiles(dir, Path.GetFileNameWithoutExtension(png) + "_*.png");
+        Assert.InRange(frames.Length, 59, 61);
+        foreach (var f in frames) File.Delete(f);
+
+        var mov = await Export(s, VideoCodec.ProRes4444, ".mov");
+        var (_, json, _) = await ProcessRunner.RunAsync(FfmpegLocator.Ffprobe, new[] { "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", mov });
+        Assert.Contains("yuva444p", json);
+        File.Delete(mov);
+
+        var webm = await Export(s, VideoCodec.WebmVp9Alpha, ".webm");
+        Assert.True(new FileInfo(webm).Length > 1000);
+        File.Delete(webm);
+    }
+
+    [Fact]
+    public void VolumeExpression_IsPiecewiseLinear()
+    {
+        var e = FfmpegArgs.VolumeExpr(new[] { (0.0, 1.0), (2.0, 0.0) });
+        Assert.Equal("if(lt(t,2),1+(-1)*(t-0)/2,0)", e);
+    }
+}

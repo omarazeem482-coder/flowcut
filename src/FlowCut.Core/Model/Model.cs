@@ -5,10 +5,19 @@ namespace FlowCut.Core.Model;
 
 public enum TrackKind { Video, Audio }
 public enum MediaKind { Video, Audio, Image }
-public enum BlendMode { Normal, Add, Multiply, Screen, Overlay, Darken, Lighten }
-public enum TransitionType { CrossDissolve, DipToBlack, DipToWhite, Wipe, Slide, Push }
+public enum BlendMode { Normal, Add, Multiply, Screen, Overlay, Darken, Lighten, SoftLight, Difference }
+public enum TransitionType
+{
+    CrossDissolve, DipToBlack, DipToWhite, Wipe, Slide, Push,
+    // Phase 2 "dynamic" transitions
+    ZoomIn, ZoomOut, Spin, WhipPan, Shake, Glitch, RgbSplit, LightLeak, FilmBurn, Ink, Flip, BlurDissolve, IrisRound,
+}
 public enum TransitionDirection { Left, Right, Up, Down }
-public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut }
+/// <summary>Curve used from a keyframe (or across a transition) to the next.</summary>
+public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut, Hold, Overshoot, Bounce, Elastic, Bezier }
+
+/// <summary>What a clip shows. Media clips reference a file; the others are generated.</summary>
+public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles }
 
 /// <summary>A file the project references. Times are flicks.</summary>
 public sealed class MediaAsset
@@ -67,19 +76,56 @@ public sealed class Clip
     public long FadeOut { get; set; }
     public Transition? TransitionIn { get; set; }
 
+    // ---- Phase 2: layers, transforms, animation, effects
+    public ClipKind Kind { get; set; } = ClipKind.Media;
+    /// <summary>Display name for generated clips (text, shapes…).</summary>
+    public string? Name { get; set; }
+    /// <summary>Position offset from the canvas centre, in canvas pixels.</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    /// <summary>1 = fitted to the canvas.</summary>
+    public double Scale { get; set; } = 1;
+    /// <summary>Degrees, clockwise.</summary>
+    public double Rotation { get; set; }
+    /// <summary>Rotation/scale pivot as a fraction of the layer (0.5, 0.5 = centre).</summary>
+    public double AnchorX { get; set; } = 0.5;
+    public double AnchorY { get; set; } = 0.5;
+    /// <summary>Plays the source backwards.</summary>
+    public bool Reverse { get; set; }
+    /// <summary>Animated properties: property name → keyframes (times are clip-local flicks).</summary>
+    public Dictionary<string, List<Keyframe>> Keyframes { get; set; } = new();
+    public List<Effect> Effects { get; set; } = new();
+    public List<Mask> Masks { get; set; } = new();
+    public TextLayer? Text { get; set; }
+    public ShapeLayer? Shape { get; set; }
+    public string? SolidColor { get; set; }
+    public ParticleLayer? Particles { get; set; }
+
+    [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;
-    /// <summary>Source length consumed by the clip.</summary>
-    [JsonIgnore] public long SourceLength => (long)Math.Round(Duration * Speed);
+    /// <summary>Source length consumed by the clip (with a speed ramp: the integral of speed).</summary>
+    [JsonIgnore] public long SourceLength => Keyframes.ContainsKey(Prop.Speed) ? Animation.SourceOffset(this, Duration) : (long)Math.Round(Duration * Speed);
     [JsonIgnore] public long SourceOut => SourceIn + SourceLength;
     [JsonIgnore] public TimeRange Range => new(Start, Duration);
 
-    /// <summary>Source time for timeline time t (not clamped).</summary>
-    public long SourceTimeAt(long t) => SourceIn + (long)Math.Round((t - Start) * Speed);
+    /// <summary>Source time for timeline time t (not clamped). Honours reverse and speed ramps.</summary>
+    public long SourceTimeAt(long t)
+    {
+        long lt = t - Start;
+        long offset = Keyframes.ContainsKey(Prop.Speed) ? Animation.SourceOffset(this, lt) : (long)Math.Round(lt * Speed);
+        return Reverse ? SourceIn + SourceLength - 1 - offset : SourceIn + offset;
+    }
 
     public Clip Clone()
     {
         var c = (Clip)MemberwiseClone();
         c.TransitionIn = TransitionIn?.Clone();
+        c.Keyframes = Keyframes.ToDictionary(k => k.Key, k => k.Value.Select(f => f.Clone()).ToList());
+        c.Effects = Effects.Select(e => e.Clone()).ToList();
+        c.Masks = Masks.Select(m => m.Clone()).ToList();
+        c.Text = Text?.Clone();
+        c.Shape = Shape?.Clone();
+        c.Particles = Particles?.Clone();
         return c;
     }
 }

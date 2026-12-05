@@ -28,6 +28,7 @@ public sealed class TimelineEditor
     /// <summary>Source length available for the clip's media (long.MaxValue for stills).</summary>
     private long MediaLength(Clip c)
     {
+        if (c.IsGenerated || c.Speed <= 0 || Animation.IsAnimated(c, Prop.Speed)) return long.MaxValue; // freeze frames and ramps can run any length
         var m = _media(c.MediaId);
         return m == null || m.IsStill || m.Duration <= 0 ? long.MaxValue : m.Duration;
     }
@@ -36,7 +37,10 @@ public sealed class TimelineEditor
     public long MaxDuration(Clip c)
     {
         long len = MediaLength(c);
-        return len == long.MaxValue ? long.MaxValue : (long)Math.Floor((len - c.SourceIn) / c.Speed);
+        if (len == long.MaxValue) return long.MaxValue;
+        // Reversed clips grow towards the start of the source; forward clips towards the end.
+        long room = c.Reverse ? c.SourceIn + c.SourceLength : len - c.SourceIn;
+        return (long)Math.Floor(room / c.Speed);
     }
 
     // ------------------------------------------------------------------ create
@@ -100,14 +104,26 @@ public sealed class TimelineEditor
         if (track.Locked) return null;
         t = _seq.Rate.Snap(t);
         if (t - clip.Start < MinDuration || clip.End - t < MinDuration) return null;
+        long lt = t - clip.Start;
         var right = clip.Clone();
         right.Id = Guid.NewGuid();
         right.Start = t;
         right.Duration = clip.End - t;
-        right.SourceIn = clip.SourceTimeAt(t);
         right.TransitionIn = null;
         right.FadeIn = 0;
-        clip.Duration = t - clip.Start;
+        Animation.ShiftKeys(right, -lt);
+        if (clip.Reverse)
+        {
+            // Reversed: the left part plays the END of the source range.
+            right.SourceIn = clip.SourceIn;
+            clip.Duration = lt;
+            clip.SourceIn = right.SourceIn + right.SourceLength;
+        }
+        else
+        {
+            right.SourceIn = clip.SourceTimeAt(t);
+            clip.Duration = lt;
+        }
         clip.FadeOut = 0;
         track.Clips.Add(right);
         track.Sort();
@@ -187,9 +203,10 @@ public sealed class TimelineEditor
         newStart = Math.Clamp(newStart, lo, hi);
         long d = newStart - clip.Start;
         if (d == 0) return false;
-        clip.SourceIn += (long)Math.Round(d * clip.Speed);
+        if (!clip.Reverse) clip.SourceIn += (long)Math.Round(d * clip.Speed);
         clip.Start = newStart;
         clip.Duration -= d;
+        Animation.ShiftKeys(clip, -d);
         ClampTransition(track, clip);
         return true;
     }
@@ -207,6 +224,7 @@ public sealed class TimelineEditor
         if (d == 0) return false;
         long oldEnd = clip.End;
         clip.Duration += d;
+        if (clip.Reverse) clip.SourceIn = Math.Max(0, clip.SourceIn - (long)Math.Round(d * clip.Speed));
         if (ripple)
             foreach (var c in track.Clips.Where(c => c.Id != clip.Id && c.Start >= oldEnd)) c.Start += d;
         var next = track.Clips.FirstOrDefault(c => c.Start == clip.End);

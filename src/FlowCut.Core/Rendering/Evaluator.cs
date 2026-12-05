@@ -1,23 +1,14 @@
 using FlowCut.Core.Model;
+using FlowCut.Core.Time;
 
 namespace FlowCut.Core.Rendering;
 
 public static class Easing
 {
-    public static double Apply(EasingKind k, double u)
-    {
-        u = Math.Clamp(u, 0, 1);
-        return k switch
-        {
-            EasingKind.Linear => u,
-            EasingKind.EaseIn => u * u * u,
-            EasingKind.EaseOut => 1 - Math.Pow(1 - u, 3),
-            _ => u < 0.5 ? 4 * u * u * u : 1 - Math.Pow(-2 * u + 2, 3) / 2,
-        };
-    }
+    public static double Apply(EasingKind k, double u) => Animation.Ease(k, u);
 }
 
-public enum LayerKind { Media, Solid }
+public enum LayerKind { Media, Solid, Text, Shape, Particles, Adjustment }
 
 /// <summary>Normalised rectangle (0..1 of the canvas).</summary>
 public readonly record struct NRect(double X, double Y, double W, double H)
@@ -25,7 +16,40 @@ public readonly record struct NRect(double X, double Y, double W, double H)
     public static readonly NRect Full = new(0, 0, 1, 1);
 }
 
-/// <summary>One thing to draw for a frame, bottom to top. Geometry is relative to the canvas.</summary>
+/// <summary>2D affine transform: x' = A·x + C·y + Tx, y' = B·x + D·y + Ty.</summary>
+public readonly record struct Affine(double A, double B, double C, double D, double Tx, double Ty)
+{
+    public static readonly Affine Identity = new(1, 0, 0, 1, 0, 0);
+    public static Affine Translate(double x, double y) => new(1, 0, 0, 1, x, y);
+    public static Affine ScaleBy(double sx, double sy) => new(sx, 0, 0, sy, 0, 0);
+    public static Affine Rotate(double degrees)
+    {
+        double r = degrees * Math.PI / 180, c = Math.Cos(r), s = Math.Sin(r);
+        return new(c, s, -s, c, 0, 0);
+    }
+    /// <summary>this ∘ o: apply <paramref name="o"/> first, then this.</summary>
+    public Affine Then(Affine o) => new(A * o.A + C * o.B, B * o.A + D * o.B, A * o.C + C * o.D, B * o.C + D * o.D, A * o.Tx + C * o.Ty + Tx, B * o.Tx + D * o.Ty + Ty);
+    public (double X, double Y) Apply(double x, double y) => (A * x + C * y + Tx, B * x + D * y + Ty);
+    public double Det => A * D - B * C;
+    public Affine Invert()
+    {
+        double det = Det;
+        if (Math.Abs(det) < 1e-12) return new(0, 0, 0, 0, 0, 0);
+        double ia = D / det, ib = -B / det, ic = -C / det, id = A / det;
+        return new(ia, ib, ic, id, -(ia * Tx + ic * Ty), -(ib * Tx + id * Ty));
+    }
+    /// <summary>Average linear scale factor.</summary>
+    public double ScaleFactor => Math.Sqrt(Math.Abs(Det));
+    public bool IsAxisAligned => Math.Abs(B) < 1e-9 && Math.Abs(C) < 1e-9;
+}
+
+/// <summary>An effect with its parameter values resolved at the current time.</summary>
+public sealed record ResolvedEffect(EffectType Type, IReadOnlyDictionary<string, double> P, string? LutPath)
+{
+    public double this[string name] => P.TryGetValue(name, out var v) ? v : EffectCatalog.Get(Type).Default(name);
+}
+
+/// <summary>One thing to draw for a frame, bottom to top. Geometry is in sequence (canvas) pixels.</summary>
 public sealed record Layer
 {
     public LayerKind Kind { get; init; }
@@ -33,16 +57,30 @@ public sealed record Layer
     public MediaAsset? Media { get; init; }
     /// <summary>Source time to decode (already clamped into the media).</summary>
     public long SourceTime { get; init; }
+    /// <summary>Time since the clip started (for text animators, particles, noise effects).</summary>
+    public long LocalTime { get; init; }
     public double Opacity { get; init; } = 1;
     public BlendMode Blend { get; init; } = BlendMode.Normal;
-    /// <summary>Offset as a fraction of canvas width/height (push and slide).</summary>
+    /// <summary>Content size in its own pixels (media size, or the canvas for generated layers).</summary>
+    public double ContentW { get; init; }
+    public double ContentH { get; init; }
+    /// <summary>Maps content pixels to canvas pixels.</summary>
+    public Affine Transform { get; init; } = Affine.Identity;
+    /// <summary>Only pixels inside this canvas rectangle are drawn (wipe).</summary>
+    public NRect Reveal { get; init; } = NRect.Full;
+    /// <summary>Reveal is a centred ellipse of this radius (fraction of the canvas diagonal) instead (iris).</summary>
+    public double? RevealCircle { get; init; }
+    /// <summary>Noise-dissolve threshold 0..1 (ink transition); null = off.</summary>
+    public double? Dissolve { get; init; }
+    public uint SolidArgb { get; init; }
+    public IReadOnlyList<ResolvedEffect> Effects { get; init; } = Array.Empty<ResolvedEffect>();
+    public IReadOnlyList<Mask> Masks { get; init; } = Array.Empty<Mask>();
+    public int TrackIndex { get; init; }
+
+    /// <summary>Convenience for tests and simple transitions: offset as a fraction of the canvas.</summary>
     public double OffsetX { get; init; }
     public double OffsetY { get; init; }
     public double Scale { get; init; } = 1;
-    /// <summary>Only pixels inside this canvas rectangle are drawn (wipe).</summary>
-    public NRect Reveal { get; init; } = NRect.Full;
-    public uint SolidArgb { get; init; }
-    public int TrackIndex { get; init; }
 }
 
 /// <summary>
@@ -66,7 +104,6 @@ public static class FrameEvaluator
 
     private static void EvaluateTrack(Sequence seq, Track track, int index, Func<Guid, MediaAsset?> media, long t, List<Layer> layers)
     {
-        // A transition window [cut - d/2, cut + d/2) overrides normal clip display.
         foreach (var b in track.Clips)
         {
             var tr = b.TransitionIn;
@@ -74,34 +111,105 @@ public static class FrameEvaluator
             long w0 = b.Start - tr.Duration / 2, w1 = w0 + tr.Duration;
             if (t < w0 || t >= w1) continue;
             var a = track.AdjacentBefore(b);
-            double p = Easing.Apply(tr.Easing, (t - w0) / (double)tr.Duration);
-            AddTransition(tr, a, b, p, t, seq, index, media, layers);
+            double raw = (t - w0) / (double)tr.Duration;
+            AddTransition(tr, a, b, Animation.Ease(tr.Easing, raw), raw, t, seq, index, media, layers);
             return;
         }
         var c = track.ClipAt(t);
         if (c == null) return;
-        var l = MediaLayer(c, t, index, media);
+        var l = ClipLayer(seq, c, t, index, media);
         if (l != null) layers.Add(l);
     }
 
-    private static Layer? MediaLayer(Clip c, long t, int index, Func<Guid, MediaAsset?> media)
+    /// <summary>Builds the layer for clip <paramref name="c"/> at timeline time t (keyframes, effects, masks applied).</summary>
+    public static Layer? ClipLayer(Sequence seq, Clip c, long t, int index, Func<Guid, MediaAsset?> media,
+        double offX = 0, double offY = 0, double extraScale = 1, double extraRot = 0, double scaleXOnly = 1)
     {
-        var m = media(c.MediaId);
-        if (m == null || m.Kind == MediaKind.Audio) return null;
+        long lt = Math.Clamp(t - c.Start, 0, Math.Max(0, c.Duration - 1));
+        double W = seq.Width, H = seq.Height;
+        MediaAsset? m = null;
+        double cw, ch;
         long src = 0;
-        if (!m.IsStill)
+        LayerKind kind;
+        switch (c.Kind)
         {
-            src = c.SourceTimeAt(t);
-            long last = m.Duration > 0 ? Math.Max(0, m.Duration - 1) : long.MaxValue;
-            src = Math.Clamp(src, 0, last); // hold the edge frame when a transition runs past the handles
+            case ClipKind.Media:
+                m = media(c.MediaId);
+                if (m == null || m.Kind == MediaKind.Audio) return null;
+                kind = LayerKind.Media;
+                cw = Math.Max(1, m.Width); ch = Math.Max(1, m.Height);
+                if (!m.IsStill)
+                {
+                    src = c.SourceTimeAt(t);
+                    long last = m.Duration > 0 ? Math.Max(0, m.Duration - 1) : long.MaxValue;
+                    src = Math.Clamp(src, 0, last); // hold the edge frame when a transition runs past the handles
+                }
+                break;
+            case ClipKind.Text: kind = LayerKind.Text; cw = W; ch = H; break;
+            case ClipKind.Shape: kind = LayerKind.Shape; cw = W; ch = H; break;
+            case ClipKind.Particles: kind = LayerKind.Particles; cw = W; ch = H; break;
+            case ClipKind.Adjustment: kind = LayerKind.Adjustment; cw = W; ch = H; break;
+            default: kind = LayerKind.Solid; cw = W; ch = H; break;
         }
-        return new Layer { Kind = LayerKind.Media, Clip = c, Media = m, SourceTime = src, Opacity = c.Opacity, Blend = c.Blend, TrackIndex = index };
+
+        double x = Animation.Value(c, Prop.X, lt), y = Animation.Value(c, Prop.Y, lt);
+        double scale = Animation.Value(c, Prop.Scale, lt) * extraScale;
+        double rot = Animation.Value(c, Prop.Rotation, lt) + extraRot;
+        double opacity = Math.Clamp(Animation.Value(c, Prop.Opacity, lt), 0, 1);
+        double ax = Animation.Value(c, Prop.AnchorX, lt), ay = Animation.Value(c, Prop.AnchorY, lt);
+
+        var effects = new List<ResolvedEffect>();
+        foreach (var fx in c.Effects)
+        {
+            if (!fx.Enabled) continue;
+            var info = EffectCatalog.Get(fx.Type);
+            var vals = new Dictionary<string, double>();
+            foreach (var p in info.Params) vals[p.Name] = Animation.Value(c, Prop.Effect(fx.Id, p.Name), lt);
+            var r = new ResolvedEffect(fx.Type, vals, fx.LutPath);
+            if (fx.Type == EffectType.Shake)
+            {
+                // Camera shake moves the layer instead of filtering pixels.
+                double ts = Flicks.ToSeconds(t), f = r["frequency"];
+                x += r["amount"] * Noise.Smooth(ts * f, 11);
+                y += r["amount"] * Noise.Smooth(ts * f, 23);
+                rot += r["rotation"] * Noise.Smooth(ts * f, 37);
+                continue;
+            }
+            effects.Add(r);
+        }
+
+        double fit = kind == LayerKind.Media ? Math.Min(W / cw, H / ch) : 1;
+        var M = Affine.Translate(W / 2 + x + offX * W, H / 2 + y + offY * H)
+            .Then(Affine.Rotate(rot))
+            .Then(Affine.ScaleBy(fit * scale * scaleXOnly, fit * scale))
+            .Then(Affine.Translate(-ax * cw, -ay * ch));
+
+        uint solid = 0xFF000000;
+        if (kind == LayerKind.Solid) solid = ParseColor(c.SolidColor ?? "#000000");
+
+        return new Layer
+        {
+            Kind = kind, Clip = c, Media = m, SourceTime = src, LocalTime = lt, Opacity = opacity, Blend = c.Blend,
+            ContentW = cw, ContentH = ch, Transform = M, SolidArgb = solid, Effects = effects, Masks = c.Masks, TrackIndex = index,
+        };
     }
 
-    private static void AddTransition(Transition tr, Clip? a, Clip b, double p, long t, Sequence seq, int index, Func<Guid, MediaAsset?> media, List<Layer> layers)
+    public static uint ParseColor(string hex)
     {
-        var la = a == null ? null : MediaLayer(a, t, index, media);
-        var lb = MediaLayer(b, t, index, media);
+        var s = hex.TrimStart('#');
+        if (s.Length == 6 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var rgb)) return 0xFF000000u | rgb;
+        if (s.Length == 8 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var argb)) return argb;
+        return 0xFF000000u;
+    }
+
+    private static Layer With(Layer l, double opacityMul = 1, IEnumerable<ResolvedEffect>? extra = null) =>
+        l with { Opacity = l.Opacity * opacityMul, Effects = extra == null ? l.Effects : l.Effects.Concat(extra).ToList() };
+
+    private static ResolvedEffect Fx(EffectType t, params (string, double)[] p) => new(t, p.ToDictionary(x => x.Item1, x => x.Item2), null);
+
+    private static void AddTransition(Transition tr, Clip? a, Clip b, double p, double raw, long t, Sequence seq, int index,
+        Func<Guid, MediaAsset?> media, List<Layer> layers)
+    {
         double dx = 0, dy = 0;
         switch (tr.Direction)
         {
@@ -110,27 +218,29 @@ public static class FrameEvaluator
             case TransitionDirection.Up: dy = 1; break;
             case TransitionDirection.Down: dy = -1; break;
         }
+        Layer? A(double ox = 0, double oy = 0, double s = 1, double r = 0, double sx = 1) => a == null ? null : ClipLayer(seq, a, t, index, media, ox, oy, s, r, sx);
+        Layer? B(double ox = 0, double oy = 0, double s = 1, double r = 0, double sx = 1) => ClipLayer(seq, b, t, index, media, ox, oy, s, r, sx);
+        void Add(Layer? l) { if (l != null) layers.Add(l); }
+        Layer Solid(uint argb, double o, BlendMode blend = BlendMode.Normal) => new()
+        {
+            Kind = LayerKind.Solid, SolidArgb = argb, Opacity = o, Blend = blend, ContentW = seq.Width, ContentH = seq.Height, TrackIndex = index,
+        };
+        double bump = Math.Sin(Math.PI * Math.Clamp(raw, 0, 1)); // 0 → 1 → 0 across the transition
+
         switch (tr.Type)
         {
             case TransitionType.CrossDissolve:
-                if (la != null) layers.Add(la);
-                if (lb != null) layers.Add(lb with { Opacity = lb.Opacity * p });
+                Add(A());
+                if (B() is { } lb) layers.Add(With(lb, p));
                 break;
-
             case TransitionType.DipToBlack:
             case TransitionType.DipToWhite:
-            {
-                uint col = tr.Type == TransitionType.DipToBlack ? 0xFF000000u : 0xFFFFFFFFu;
-                if (p < 0.5) { if (la != null) layers.Add(la); }
-                else if (lb != null) layers.Add(lb);
-                double o = p < 0.5 ? p * 2 : (1 - p) * 2;
-                layers.Add(new Layer { Kind = LayerKind.Solid, SolidArgb = col, Opacity = o, TrackIndex = index });
+                Add(p < 0.5 ? A() : B());
+                layers.Add(Solid(tr.Type == TransitionType.DipToBlack ? 0xFF000000u : 0xFFFFFFFFu, p < 0.5 ? p * 2 : (1 - p) * 2));
                 break;
-            }
-
             case TransitionType.Wipe:
             {
-                if (la != null) layers.Add(la);
+                Add(A());
                 NRect r = tr.Direction switch
                 {
                     TransitionDirection.Left => new(1 - p, 0, p, 1),
@@ -138,19 +248,113 @@ public static class FrameEvaluator
                     TransitionDirection.Up => new(0, 1 - p, 1, p),
                     _ => new(0, 0, 1, p),
                 };
-                if (lb != null) layers.Add(lb with { Reveal = r });
+                if (B() is { } wbl) layers.Add(wbl with { Reveal = r });
                 break;
             }
-
             case TransitionType.Slide:
-                if (la != null) layers.Add(la);
-                if (lb != null) layers.Add(lb with { OffsetX = dx * (1 - p), OffsetY = dy * (1 - p) });
+                Add(A());
+                Add(B(dx * (1 - p), dy * (1 - p)));
                 break;
-
             case TransitionType.Push:
-                if (la != null) layers.Add(la with { OffsetX = -dx * p, OffsetY = -dy * p });
-                if (lb != null) layers.Add(lb with { OffsetX = dx * (1 - p), OffsetY = dy * (1 - p) });
+                Add(A(-dx * p, -dy * p));
+                Add(B(dx * (1 - p), dy * (1 - p)));
+                break;
+            case TransitionType.ZoomIn:
+                // Outgoing zooms towards the viewer and fades; incoming settles from slightly large.
+                if (A(s: 1 + p * 0.8) is { } za) layers.Add(With(za, 1, new[] { Fx(EffectType.RadialBlur, ("amount", 0.25 * bump), ("centerX", 0.5), ("centerY", 0.5)) }));
+                if (B(s: 1.25 - 0.25 * p) is { } zb) layers.Add(With(zb, p, new[] { Fx(EffectType.RadialBlur, ("amount", 0.25 * bump), ("centerX", 0.5), ("centerY", 0.5)) }));
+                break;
+            case TransitionType.ZoomOut:
+                Add(A(s: 1 - p * 0.5));
+                if (B(s: 1.6 - 0.6 * p) is { } zo) layers.Add(With(zo, p));
+                break;
+            case TransitionType.Spin:
+                if (p < 0.5) Add(A(s: 1 + p, r: p * 180));
+                else Add(B(s: 2 - p, r: (p - 1) * 180));
+                break;
+            case TransitionType.WhipPan:
+            {
+                var blur = new[] { Fx(EffectType.DirectionalBlur, ("angle", dy != 0 ? 90 : 0), ("length", 260 * bump)) };
+                if (A(-dx * p, -dy * p) is { } wa) layers.Add(With(wa, 1, blur));
+                if (B(dx * (1 - p), dy * (1 - p)) is { } wb) layers.Add(With(wb, 1, blur));
+                break;
+            }
+            case TransitionType.Shake:
+            {
+                double ts = Flicks.ToSeconds(t), amt = 0.04 * bump;
+                var l = p < 0.5 ? A(Noise.Smooth(ts * 18, 3) * amt, Noise.Smooth(ts * 18, 9) * amt, 1 + 0.08 * bump, Noise.Smooth(ts * 14, 5) * 4 * bump)
+                                : B(Noise.Smooth(ts * 18, 3) * amt, Noise.Smooth(ts * 18, 9) * amt, 1 + 0.08 * bump, Noise.Smooth(ts * 14, 5) * 4 * bump);
+                if (l != null) layers.Add(With(l, 1, new[] { Fx(EffectType.DirectionalBlur, ("angle", 30), ("length", 40 * bump)) }));
+                break;
+            }
+            case TransitionType.Glitch:
+            case TransitionType.RgbSplit:
+            {
+                bool glitch = tr.Type == TransitionType.Glitch;
+                var fx = new List<ResolvedEffect> { Fx(EffectType.ChromaticAberration, ("amount", 30 * bump), ("angle", 0)) };
+                if (glitch) fx.Add(Fx(EffectType.Vhs, ("amount", bump)));
+                var l = p < 0.5 ? A() : B();
+                if (l != null) layers.Add(With(l, 1, fx));
+                break;
+            }
+            case TransitionType.LightLeak:
+                Add(A());
+                if (B() is { } ll) layers.Add(With(ll, p));
+                layers.Add(Solid(0xFFFFB060u, 0.85 * bump, BlendMode.Screen));
+                layers.Add(Solid(0xFFFF5A2Au, 0.35 * bump, BlendMode.Add));
+                break;
+            case TransitionType.FilmBurn:
+                Add(p < 0.5 ? A() : B());
+                if (layers.Count > 0 && layers[^1].Clip != null) layers[^1] = With(layers[^1], 1, new[] { Fx(EffectType.Glow, ("threshold", 0.3), ("radius", 40), ("intensity", 2 * bump)) });
+                layers.Add(Solid(0xFFFF8C1Au, bump, BlendMode.Add));
+                layers.Add(Solid(0xFFFFF2D0u, Math.Pow(bump, 4), BlendMode.Screen));
+                break;
+            case TransitionType.Ink:
+                Add(A());
+                if (B() is { } ib) layers.Add(ib with { Dissolve = p });
+                break;
+            case TransitionType.Flip:
+            {
+                // A card flip: squeeze horizontally to an edge, swap, expand.
+                double sx = Math.Max(0.001, Math.Abs(Math.Cos(Math.PI * p)));
+                Add(p < 0.5 ? A(sx: sx) : B(sx: sx));
+                break;
+            }
+            case TransitionType.BlurDissolve:
+            {
+                var blur = new[] { Fx(EffectType.GaussianBlur, ("radius", 40 * bump)) };
+                if (A() is { } ba) layers.Add(With(ba, 1, blur));
+                if (B() is { } bb) layers.Add(With(bb, p, blur));
+                break;
+            }
+            case TransitionType.IrisRound:
+                Add(A());
+                if (B() is { } ir) layers.Add(ir with { RevealCircle = p * 0.75 });
                 break;
         }
+    }
+}
+
+/// <summary>Deterministic smooth value noise in [-1, 1] (shake, grain, particles).</summary>
+public static class Noise
+{
+    public static double Hash(long n)
+    {
+        unchecked
+        {
+            ulong x = (ulong)n * 0x9E3779B97F4A7C15UL;
+            x ^= x >> 30; x *= 0xBF58476D1CE4E5B9UL; x ^= x >> 27; x *= 0x94D049BB133111EBUL; x ^= x >> 31;
+            return (x >> 11) * (1.0 / (1UL << 53)) * 2 - 1;
+        }
+    }
+
+    public static double Hash2(int x, int y, int seed) => Hash(((long)x * 73856093) ^ ((long)y * 19349663) ^ ((long)seed * 83492791));
+
+    public static double Smooth(double t, int seed)
+    {
+        long i = (long)Math.Floor(t);
+        double f = t - i, u = f * f * (3 - 2 * f);
+        double a = Hash(i * 7919 + seed), b = Hash((i + 1) * 7919 + seed);
+        return a + (b - a) * u;
     }
 }

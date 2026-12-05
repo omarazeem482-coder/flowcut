@@ -64,8 +64,9 @@ public class EvaluatorTests
     {
         var (s, _, _) = TwoClips(TransitionType.Push);
         var l = At(s, 10);
-        Assert.Equal(-0.5, l[0].OffsetX, 3);
-        Assert.Equal(0.5, l[1].OffsetX, 3);
+        // Halfway through, A has moved half a canvas left and B is half a canvas right of centre.
+        Assert.Equal(-960, l[0].Transform.Tx, 3);
+        Assert.Equal(960, l[1].Transform.Tx, 3);
     }
 
     [Fact]

@@ -1,5 +1,7 @@
 using FlowCut.Core.Editing;
 using FlowCut.Core.Media;
+using FlowCut.Core.Model;
+using FlowCut.Core.Time;
 
 namespace FlowCut.Core.Rendering;
 
@@ -8,12 +10,17 @@ public sealed class FrameRenderer
 {
     private readonly IFrameSource _source;
     private readonly ICompositor _compositor;
+    private readonly ITextRasterizer? _text;
 
-    public FrameRenderer(IFrameSource source, ICompositor compositor)
+    public FrameRenderer(IFrameSource source, ICompositor compositor, ITextRasterizer? text = null)
     {
         _source = source;
         _compositor = compositor;
+        _text = text;
     }
+
+    /// <summary>When true, the background is transparent (alpha export).</summary>
+    public bool Transparent { get; set; }
 
     /// <summary>
     /// Renders time <paramref name="t"/> at <paramref name="width"/>×<paramref name="height"/>
@@ -21,12 +28,37 @@ public sealed class FrameRenderer
     /// </summary>
     public BgraFrame Render(RenderSnapshot snap, long t, int width, int height, BgraFrame? reuse = null)
     {
+        var seq = snap.Sequence;
         var canvas = reuse != null && reuse.Width == width && reuse.Height == height ? reuse : new BgraFrame(width, height);
-        var layers = FrameEvaluator.Evaluate(snap.Sequence, snap.FindMedia, t);
-        _compositor.Composite(canvas, layers, l => l.Media == null || l.Clip == null ? null :
-            _source.GetFrame(l.Media, l.SourceTime, width, height, l.Clip.Id), snap.Sequence.BackgroundArgb());
+        var layers = FrameEvaluator.Evaluate(seq, snap.FindMedia, t);
+        double k = width / (double)seq.Width;
+        var ctx = new CompositeContext(seq.Width, seq.Height, Flicks.ToSeconds(t), Transparent);
+        _compositor.Composite(canvas, layers, l => FrameFor(l, width, height, k), seq.BackgroundArgb(), ctx);
         canvas.Time = t;
+        canvas.IsOpaque = !Transparent;
         return canvas;
+    }
+
+    private BgraFrame? FrameFor(Layer l, int width, int height, double k)
+    {
+        var c = l.Clip;
+        switch (l.Kind)
+        {
+            case LayerKind.Media:
+                // Decode at roughly the size it will be shown, so ½ and ¼ previews decode less.
+                double shown = Math.Max(0.05, l.Transform.ScaleFactor * k);
+                int mw = (int)Math.Ceiling(l.ContentW * Math.Min(1, shown) + 2), mh = (int)Math.Ceiling(l.ContentH * Math.Min(1, shown) + 2);
+                return l.Media == null || c == null ? null : _source.GetFrame(l.Media, l.SourceTime, Math.Max(mw, 16), Math.Max(mh, 16), c.Id);
+            case LayerKind.Text:
+                return c?.Text == null || _text == null ? null : _text.Render(c.Text, width, height, k, l.LocalTime);
+            case LayerKind.Shape:
+                return c?.Shape == null ? null : ShapeRasterizer.Render(c.Shape, width, height, k,
+                    Animation.Value(c, Prop.TrimStart, l.LocalTime), Animation.Value(c, Prop.TrimEnd, l.LocalTime));
+            case LayerKind.Particles:
+                return c?.Particles == null ? null : ParticleRenderer.Render(c.Particles, width, height, k, l.LocalTime);
+            default:
+                return null;
+        }
     }
 
     /// <summary>Stream keys (clip ids) that will be needed around time t; lets the source free idle decoders.</summary>

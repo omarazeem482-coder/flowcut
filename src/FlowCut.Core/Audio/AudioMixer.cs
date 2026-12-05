@@ -25,8 +25,9 @@ public static class AudioMixer
             if (t.Muted) continue;
             foreach (var c in t.Clips)
             {
+                if (c.IsGenerated) continue;
                 var m = media(c.MediaId);
-                if (m == null || !m.HasAudio || c.Volume <= 0) continue;
+                if (m == null || !m.HasAudio || (c.Volume <= 0 && !Animation.IsAnimated(c, Prop.Volume)) || c.Speed <= 0) continue;
                 yield return (t, c, m);
             }
         }
@@ -35,7 +36,7 @@ public static class AudioMixer
     /// <summary>Linear gain for a clip at local time <paramref name="lt"/> (volume × fades).</summary>
     public static double GainAt(Clip c, long lt)
     {
-        double g = c.Volume;
+        double g = Animation.Value(c, Prop.Volume, Math.Clamp(lt, 0, c.Duration));
         if (c.FadeIn > 0 && lt < c.FadeIn) g *= Math.Max(0, lt) / (double)c.FadeIn;
         long rem = c.Duration - lt;
         if (c.FadeOut > 0 && rem < c.FadeOut) g *= Math.Max(0, rem) / (double)c.FadeOut;
@@ -54,6 +55,8 @@ public static class AudioMixer
             foreach (var (_, c, m) in AudibleClips(snap.Sequence, snap.FindMedia))
             {
                 if (c.End <= t0 || c.Start >= t1) continue;
+                // Preview limitation: reversed and speed-ramped clips are silent (export handles reverse).
+                if (c.Reverse || Animation.IsAnimated(c, Prop.Speed)) continue;
                 int k0 = (int)Math.Max(0, CeilDiv(c.Start - t0, ps));
                 int k1 = (int)Math.Min(frames, CeilDiv(c.End - t0, ps));
                 int n = k1 - k0;
@@ -61,7 +64,27 @@ public static class AudioMixer
                 long tStart = t0 + k0 * ps;
                 var buf = tmp.AsSpan(0, n * Channels);
                 buf.Clear();
-                int got = source.Read(m, c.Id, c.SourceTimeAt(tStart), buf, n);
+                int got;
+                if (Math.Abs(c.Speed - 1) < 1e-6) got = source.Read(m, c.Id, c.SourceTimeAt(tStart), buf, n);
+                else
+                {
+                    // Constant speed change: read speed×n samples and resample (tape-style; export keeps pitch).
+                    int need = (int)Math.Ceiling(n * c.Speed) + 2;
+                    var raw = ArrayPool<float>.Shared.Rent(need * Channels);
+                    try
+                    {
+                        int rg = source.Read(m, c.Id, c.SourceTimeAt(tStart), raw.AsSpan(0, need * Channels), need);
+                        for (int k = 0; k < n; k++)
+                        {
+                            double pos = k * c.Speed; int i0 = (int)pos; double f = pos - i0;
+                            int a = Math.Min(i0, Math.Max(0, rg - 1)), b = Math.Min(i0 + 1, Math.Max(0, rg - 1));
+                            buf[k * 2] = (float)(raw[a * 2] * (1 - f) + raw[b * 2] * f);
+                            buf[k * 2 + 1] = (float)(raw[a * 2 + 1] * (1 - f) + raw[b * 2 + 1] * f);
+                        }
+                        got = n;
+                    }
+                    finally { ArrayPool<float>.Shared.Return(raw); }
+                }
                 for (int k = 0; k < got; k++)
                 {
                     float g = (float)GainAt(c, tStart + k * ps - c.Start);

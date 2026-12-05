@@ -1,6 +1,7 @@
 using FlowCut.Core.History;
 using FlowCut.Core.Model;
 using FlowCut.Core.Time;
+using FlowCut.Core.Rendering;
 
 namespace FlowCut.Core.Editing;
 
@@ -277,6 +278,231 @@ public sealed class EditorSession
 
     public bool SetBackground(string hex) =>
         Execute("Background colour", (_, seq) => { seq.Background = hex; return true; }, "background");
+
+    // ================================================================== Phase 2: layers and animation
+
+    /// <summary>Adds a text, shape, solid, adjustment or particle clip at the playhead on a free overlay track.</summary>
+    public Clip? AddGenerated(ClipKind kind, long? at = null, Action<Clip>? init = null, long? duration = null)
+    {
+        Clip? created = null;
+        Execute($"Add {kind.ToString().ToLower()}", (ed, seq) =>
+        {
+            long start = seq.Rate.Snap(Math.Max(0, at ?? Playhead));
+            var c = new Clip
+            {
+                Kind = kind, Start = start, Duration = Math.Max(seq.Rate.FrameDuration, duration ?? 5 * Flicks.PerSecond),
+                Name = kind switch { ClipKind.Text => "Text", ClipKind.Shape => "Shape", ClipKind.Solid => "Colour", ClipKind.Adjustment => "Adjustment", _ => "Particles" },
+            };
+            switch (kind)
+            {
+                case ClipKind.Text: c.Text = new TextLayer(); break;
+                case ClipKind.Shape: c.Shape = new ShapeLayer(); break;
+                case ClipKind.Solid: c.SolidColor = "#202030"; break;
+                case ClipKind.Particles: c.Particles = new ParticleLayer(); break;
+            }
+            init?.Invoke(c);
+            var track = ed.FindOrCreateFreeTrack(TrackKind.Video, c.Start, c.End, skipMain: kind != ClipKind.Solid);
+            created = c;
+            return ed.Insert(track, c, ripple: false);
+        });
+        if (created != null) Select(created.Id);
+        return created;
+    }
+
+    /// <summary>Playhead time inside the clip (clamped), used for keyframing.</summary>
+    public long LocalTime(Clip c) => Math.Clamp(Playhead - c.Start, 0, c.Duration);
+
+    /// <summary>
+    /// Sets a property like After Effects: if it is animated, a keyframe is added or updated at
+    /// the playhead; otherwise the static value changes.
+    /// </summary>
+    public bool SetProperty(Guid clipId, string prop, double value) =>
+        Execute(Prop.Label(prop), (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            if (Animation.IsAnimated(c, prop)) Animation.SetKey(c, prop, LocalTime(c), value, seq.Rate.FrameDuration / 2);
+            else Animation.SetBase(c, prop, value);
+            return true;
+        }, $"prop:{clipId}:{prop}");
+
+    /// <summary>The stopwatch: starts animating a property (first keyframe at the playhead) or stops (keeps the current value).</summary>
+    public bool ToggleAnimation(Guid clipId, string prop) =>
+        Execute("Animate " + Prop.Label(prop), (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            long lt = LocalTime(c);
+            double v = Animation.Value(c, prop, lt);
+            if (Animation.IsAnimated(c, prop)) { c.Keyframes.Remove(prop); Animation.SetBase(c, prop, v); }
+            else Animation.SetKey(c, prop, lt, v, 0);
+            return true;
+        });
+
+    /// <summary>Adds a keyframe at the playhead holding the current value (the ◆ button).</summary>
+    public bool AddKeyframe(Guid clipId, string prop) =>
+        Execute("Add keyframe", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            long lt = LocalTime(c);
+            Animation.SetKey(c, prop, lt, Animation.Value(c, prop, lt), seq.Rate.FrameDuration / 2);
+            return true;
+        });
+
+    public bool RemoveKeyframe(Guid clipId, string prop, long localTime) =>
+        Execute("Delete keyframe", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c) || !c.Keyframes.TryGetValue(prop, out var keys)) return false;
+            double v = Animation.Value(c, prop, localTime);
+            int n = keys.RemoveAll(k => Math.Abs(k.Time - localTime) <= seq.Rate.FrameDuration / 2);
+            if (keys.Count == 0) { c.Keyframes.Remove(prop); Animation.SetBase(c, prop, v); }
+            return n > 0;
+        });
+
+    /// <summary>Edits one keyframe (graph editor: time, value, easing, bezier handles).</summary>
+    public bool UpdateKeyframe(Guid clipId, string prop, int index, Action<Keyframe> change, string? mergeKey = null) =>
+        Execute("Edit keyframe", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c) || !c.Keyframes.TryGetValue(prop, out var keys) || index < 0 || index >= keys.Count) return false;
+            change(keys[index]);
+            keys[index].Time = Math.Clamp(keys[index].Time, 0, c.Duration);
+            keys.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return true;
+        }, mergeKey);
+
+    /// <summary>Easing for every keyframe of a property (quick presets).</summary>
+    public bool SetEasing(Guid clipId, string prop, EasingKind easing) =>
+        Execute("Easing: " + easing, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c) || !c.Keyframes.TryGetValue(prop, out var keys)) return false;
+            foreach (var k in keys) k.Easing = easing;
+            return true;
+        });
+
+    public Effect? AddEffect(Guid clipId, EffectType type)
+    {
+        Effect? fx = null;
+        Execute("Add " + EffectCatalog.Get(type).Name, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            fx = Effect.Create(type);
+            c.Effects.Add(fx);
+            return true;
+        });
+        return fx;
+    }
+
+    public bool RemoveEffect(Guid clipId, Guid effectId) =>
+        Execute("Remove effect", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            foreach (var k in c.Keyframes.Keys.Where(k => k.StartsWith($"fx.{effectId:N}.")).ToList()) c.Keyframes.Remove(k);
+            return c.Effects.RemoveAll(e => e.Id == effectId) > 0;
+        });
+
+    public bool MoveEffect(Guid clipId, Guid effectId, int delta) =>
+        Execute("Reorder effects", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            int i = c.Effects.FindIndex(e => e.Id == effectId), j = i + delta;
+            if (i < 0 || j < 0 || j >= c.Effects.Count) return false;
+            (c.Effects[i], c.Effects[j]) = (c.Effects[j], c.Effects[i]);
+            return true;
+        });
+
+    public bool UpdateEffect(Guid clipId, Guid effectId, string label, Action<Effect> change) =>
+        Execute(label, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c) || c.Effects.FirstOrDefault(e => e.Id == effectId) is not Effect fx) return false;
+            change(fx);
+            return true;
+        }, $"fx:{effectId}:{label}");
+
+    public Mask? AddMask(Guid clipId, MaskShape shape)
+    {
+        Mask? m = null;
+        Execute("Add mask", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            m = new Mask { Shape = shape };
+            c.Masks.Add(m);
+            return true;
+        });
+        return m;
+    }
+
+    public bool UpdateMask(Guid clipId, Guid maskId, string label, Action<Mask> change) =>
+        Execute(label, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c) || c.Masks.FirstOrDefault(x => x.Id == maskId) is not Mask m) return false;
+            change(m);
+            return true;
+        }, $"mask:{maskId}:{label}");
+
+    public bool RemoveMask(Guid clipId, Guid maskId) =>
+        Execute("Remove mask", (_, seq) => seq.Find(clipId) is (Track _, Clip c) && c.Masks.RemoveAll(m => m.Id == maskId) > 0);
+
+    /// <summary>Changes constant speed, keeping the same source range (the clip gets shorter or longer).</summary>
+    public bool SetSpeed(Guid clipId, double speed) =>
+        Execute($"Speed {speed:0.##}×", (ed, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track tr, Clip c) || speed <= 0) return false;
+            long srcLen = c.SourceLength;
+            double k = c.Speed / speed;
+            foreach (var keys in c.Keyframes.Values) foreach (var key in keys) key.Time = (long)(key.Time * k);
+            c.Keyframes.Remove(Prop.Speed);
+            c.Speed = speed;
+            c.Duration = Math.Max(seq.Rate.FrameDuration, seq.Rate.Snap((long)(srcLen / speed)));
+            var next = tr.Clips.Where(x => x.Id != c.Id && x.Start >= c.Start).OrderBy(x => x.Start).FirstOrDefault();
+            if (next != null && next.Start < c.End && !(seq.Magnetic && tr == seq.MainTrack))
+                c.Duration = Math.Max(seq.Rate.FrameDuration, next.Start - c.Start);
+            if (seq.Magnetic && tr == seq.MainTrack)
+            {
+                // Ripple: push later clips so they don't overlap.
+                long end = c.End;
+                foreach (var x in tr.Clips.Where(x => x.Id != c.Id && x.Start >= c.Start).OrderBy(x => x.Start)) { x.Start = end; end = x.End; }
+            }
+            return true;
+        });
+
+    /// <summary>Speed ramp presets (montage, hero, bullet) as keyframes on speed.</summary>
+    public bool SetSpeedRamp(Guid clipId, string preset) =>
+        Execute("Speed ramp: " + preset, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            long d = c.Duration;
+            var keys = preset switch
+            {
+                "Montage" => new[] { (0.0, 1.0), (0.3, 3.0), (0.7, 3.0), (1.0, 1.0) },
+                "Hero" => new[] { (0.0, 2.0), (0.4, 0.3), (0.6, 0.3), (1.0, 2.0) },
+                "Bullet" => new[] { (0.0, 1.0), (0.45, 0.15), (0.55, 0.15), (1.0, 1.0) },
+                "Flash in" => new[] { (0.0, 4.0), (0.3, 1.0), (1.0, 1.0) },
+                _ => Array.Empty<(double, double)>(),
+            };
+            c.Keyframes.Remove(Prop.Speed);
+            foreach (var (u, v) in keys) Animation.SetKey(c, Prop.Speed, (long)(u * d), v, 0).Easing = EasingKind.EaseInOut;
+            return true;
+        });
+
+    public bool SetReverse(Guid clipId, bool reverse) =>
+        Execute(reverse ? "Reverse" : "Play forward", (_, seq) => { if (seq.Find(clipId) is not (Track _, Clip c)) return false; c.Reverse = reverse; return true; });
+
+    /// <summary>Freezes the frame under the playhead for <paramref name="duration"/>, pushing the rest of the clip later.</summary>
+    public bool FreezeFrame(Guid clipId, long duration) =>
+        Execute("Freeze frame", (ed, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track tr, Clip c) || c.IsGenerated) return false;
+            long t = seq.Rate.Snap(Math.Clamp(Playhead, c.Start, c.End - seq.Rate.FrameDuration));
+            long src = c.SourceTimeAt(t);
+            var right = t > c.Start ? ed.Split(tr, c, t) : c;
+            if (right == null) return false;
+            foreach (var x in tr.Clips.Where(x => x.Start >= t)) x.Start += duration;
+            var freeze = c.Clone();
+            freeze.Id = Guid.NewGuid();
+            freeze.Start = t; freeze.Duration = duration; freeze.SourceIn = src; freeze.Speed = 0; freeze.Reverse = false;
+            freeze.Keyframes.Clear(); freeze.TransitionIn = null; freeze.FadeIn = freeze.FadeOut = 0; freeze.Volume = 0;
+            tr.Clips.Add(freeze);
+            tr.Sort();
+            return true;
+        });
 
     public bool SetMagnetic(bool on) => Execute(on ? "Magnetic timeline on" : "Magnetic timeline off", (_, seq) => { seq.Magnetic = on; return true; });
 }

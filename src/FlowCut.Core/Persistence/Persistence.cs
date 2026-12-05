@@ -61,7 +61,7 @@ public static class ProjectSerializer
         var ids = p.Media.Select(m => m.Id).ToHashSet();
         foreach (var t in p.Sequence.Tracks)
         {
-            t.Clips.RemoveAll(c => !ids.Contains(c.MediaId) || c.Duration <= 0);
+            t.Clips.RemoveAll(c => (!c.IsGenerated && !ids.Contains(c.MediaId)) || c.Duration <= 0);
             t.Sort();
         }
     }

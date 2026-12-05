@@ -1,0 +1,406 @@
+using System.Text.Json.Serialization;
+using FlowCut.Core.Time;
+
+namespace FlowCut.Core.Model;
+
+/// <summary>A value at a clip-local time. Its easing shapes the curve to the NEXT keyframe.</summary>
+public sealed class Keyframe
+{
+    public long Time { get; set; }
+    public double Value { get; set; }
+    public EasingKind Easing { get; set; } = EasingKind.EaseInOut;
+    /// <summary>Cubic-bezier handles (CSS-style) used when <see cref="Easing"/> is Bezier.</summary>
+    public double X1 { get; set; } = 0.42;
+    public double Y1 { get; set; }
+    public double X2 { get; set; } = 0.58;
+    public double Y2 { get; set; } = 1;
+    public Keyframe Clone() => (Keyframe)MemberwiseClone();
+}
+
+/// <summary>Names of animatable properties. Effect parameters use "fx.{effectId:N}.{param}".</summary>
+public static class Prop
+{
+    public const string X = "x", Y = "y", Scale = "scale", Rotation = "rotation", Opacity = "opacity",
+        AnchorX = "anchorX", AnchorY = "anchorY", Volume = "volume", Speed = "speed",
+        TrimStart = "shape.trimStart", TrimEnd = "shape.trimEnd";
+
+    public static readonly string[] Transform = { X, Y, Scale, Rotation, Opacity, AnchorX, AnchorY };
+
+    public static string Effect(Guid effectId, string param) => $"fx.{effectId:N}.{param}";
+
+    public static string Label(string prop) => prop switch
+    {
+        X => "Position X", Y => "Position Y", Scale => "Scale", Rotation => "Rotation", Opacity => "Opacity",
+        AnchorX => "Anchor X", AnchorY => "Anchor Y", Volume => "Volume", Speed => "Speed",
+        TrimStart => "Trim start", TrimEnd => "Trim end",
+        _ when prop.StartsWith("fx.") => prop[(prop.LastIndexOf('.') + 1)..],
+        _ => prop,
+    };
+}
+
+/// <summary>Keyframe evaluation, easing curves and speed-ramp time remapping.</summary>
+public static class Animation
+{
+    public static double Ease(EasingKind k, double u, Keyframe? kf = null)
+    {
+        u = Math.Clamp(u, 0, 1);
+        switch (k)
+        {
+            case EasingKind.Linear: return u;
+            case EasingKind.EaseIn: return u * u * u;
+            case EasingKind.EaseOut: return 1 - Math.Pow(1 - u, 3);
+            case EasingKind.EaseInOut: return u < 0.5 ? 4 * u * u * u : 1 - Math.Pow(-2 * u + 2, 3) / 2;
+            case EasingKind.Hold: return u >= 1 ? 1 : 0;
+            case EasingKind.Overshoot:
+            {
+                const double c1 = 1.70158, c3 = c1 + 1;
+                return 1 + c3 * Math.Pow(u - 1, 3) + c1 * Math.Pow(u - 1, 2);
+            }
+            case EasingKind.Bounce: return BounceOut(u);
+            case EasingKind.Elastic:
+                if (u is 0 or 1) return u;
+                return Math.Pow(2, -10 * u) * Math.Sin((u * 10 - 0.75) * (2 * Math.PI / 3)) + 1;
+            case EasingKind.Bezier:
+                return kf == null ? u : CubicBezier(kf.X1, kf.Y1, kf.X2, kf.Y2, u);
+            default: return u;
+        }
+    }
+
+    private static double BounceOut(double u)
+    {
+        const double n1 = 7.5625, d1 = 2.75;
+        if (u < 1 / d1) return n1 * u * u;
+        if (u < 2 / d1) { u -= 1.5 / d1; return n1 * u * u + 0.75; }
+        if (u < 2.5 / d1) { u -= 2.25 / d1; return n1 * u * u + 0.9375; }
+        u -= 2.625 / d1; return n1 * u * u + 0.984375;
+    }
+
+    /// <summary>CSS cubic-bezier(x1,y1,x2,y2): solve x(t)=u for t, return y(t).</summary>
+    public static double CubicBezier(double x1, double y1, double x2, double y2, double u)
+    {
+        x1 = Math.Clamp(x1, 0, 1); x2 = Math.Clamp(x2, 0, 1);
+        static double B(double a, double b, double t) => 3 * a * t * (1 - t) * (1 - t) + 3 * b * t * t * (1 - t) + t * t * t;
+        static double dB(double a, double b, double t) => 3 * a * (1 - t) * (1 - t) + 6 * (b - a) * t * (1 - t) + 3 * (1 - b) * t * t;
+        double t = u;
+        for (int i = 0; i < 8; i++)
+        {
+            double x = B(x1, x2, t) - u, d = dB(x1, x2, t);
+            if (Math.Abs(x) < 1e-7) break;
+            if (Math.Abs(d) < 1e-6) break;
+            t = Math.Clamp(t - x / d, 0, 1);
+        }
+        // Bisection fallback for flat regions
+        if (Math.Abs(B(x1, x2, t) - u) > 1e-5)
+        {
+            double lo = 0, hi = 1;
+            for (int i = 0; i < 40; i++) { t = (lo + hi) / 2; if (B(x1, x2, t) < u) lo = t; else hi = t; }
+        }
+        return B(y1, y2, t);
+    }
+
+    public static bool IsAnimated(Clip c, string prop) => c.Keyframes.TryGetValue(prop, out var k) && k.Count > 0;
+
+    /// <summary>Value of a property at clip-local time <paramref name="lt"/>.</summary>
+    public static double Value(Clip c, string prop, long lt)
+    {
+        if (!c.Keyframes.TryGetValue(prop, out var keys) || keys.Count == 0) return GetBase(c, prop);
+        if (lt <= keys[0].Time) return keys[0].Value;
+        var last = keys[^1];
+        if (lt >= last.Time) return last.Value;
+        for (int i = 0; i < keys.Count - 1; i++)
+        {
+            var a = keys[i]; var b = keys[i + 1];
+            if (lt >= a.Time && lt < b.Time)
+            {
+                double u = (lt - a.Time) / (double)(b.Time - a.Time);
+                return a.Value + (b.Value - a.Value) * Ease(a.Easing, u, a);
+            }
+        }
+        return last.Value;
+    }
+
+    /// <summary>Source time consumed after <paramref name="lt"/> of a speed-ramped clip (∫ speed dt).</summary>
+    public static long SourceOffset(Clip c, long lt)
+    {
+        if (lt <= 0) return 0;
+        if (!IsAnimated(c, Prop.Speed)) return (long)Math.Round(lt * c.Speed);
+        // Trapezoid integration with ≤ 1/240 s steps (accurate to well under a frame).
+        long step = Math.Max(Flicks.PerSecond / 240, lt / 4000);
+        double acc = 0;
+        long t = 0;
+        double prev = Math.Max(0, Value(c, Prop.Speed, 0));
+        while (t < lt)
+        {
+            long nt = Math.Min(lt, t + step);
+            double v = Math.Max(0, Value(c, Prop.Speed, nt));
+            acc += (prev + v) / 2 * (nt - t);
+            prev = v; t = nt;
+        }
+        return (long)Math.Round(acc);
+    }
+
+    // ------------------------------------------------------------------ base (non-animated) values
+
+    public static double GetBase(Clip c, string prop)
+    {
+        switch (prop)
+        {
+            case Prop.X: return c.X;
+            case Prop.Y: return c.Y;
+            case Prop.Scale: return c.Scale;
+            case Prop.Rotation: return c.Rotation;
+            case Prop.Opacity: return c.Opacity;
+            case Prop.AnchorX: return c.AnchorX;
+            case Prop.AnchorY: return c.AnchorY;
+            case Prop.Volume: return c.Volume;
+            case Prop.Speed: return c.Speed;
+            case Prop.TrimStart: return c.Shape?.TrimStart ?? 0;
+            case Prop.TrimEnd: return c.Shape?.TrimEnd ?? 1;
+        }
+        if (TryEffectParam(c, prop, out var fx, out var name))
+            return fx.Params.TryGetValue(name, out var v) ? v : EffectCatalog.Get(fx.Type).Default(name);
+        return 0;
+    }
+
+    public static void SetBase(Clip c, string prop, double v)
+    {
+        switch (prop)
+        {
+            case Prop.X: c.X = v; return;
+            case Prop.Y: c.Y = v; return;
+            case Prop.Scale: c.Scale = v; return;
+            case Prop.Rotation: c.Rotation = v; return;
+            case Prop.Opacity: c.Opacity = Math.Clamp(v, 0, 1); return;
+            case Prop.AnchorX: c.AnchorX = v; return;
+            case Prop.AnchorY: c.AnchorY = v; return;
+            case Prop.Volume: c.Volume = Math.Clamp(v, 0, 4); return;
+            case Prop.Speed: c.Speed = Math.Clamp(v, 0, 16); return;
+            case Prop.TrimStart: if (c.Shape != null) c.Shape.TrimStart = Math.Clamp(v, 0, 1); return;
+            case Prop.TrimEnd: if (c.Shape != null) c.Shape.TrimEnd = Math.Clamp(v, 0, 1); return;
+        }
+        if (TryEffectParam(c, prop, out var fx, out var name)) fx.Params[name] = v;
+    }
+
+    public static bool TryEffectParam(Clip c, string prop, out Effect fx, out string param)
+    {
+        fx = null!; param = "";
+        if (!prop.StartsWith("fx.")) return false;
+        var parts = prop.Split('.');
+        if (parts.Length != 3 || !Guid.TryParse(parts[1], out var id)) return false;
+        var e = c.Effects.FirstOrDefault(x => x.Id == id);
+        if (e == null) return false;
+        fx = e; param = parts[2];
+        return true;
+    }
+
+    /// <summary>Adds or updates a keyframe at clip-local time lt (snapped keys within half a frame are merged).</summary>
+    public static Keyframe SetKey(Clip c, string prop, long lt, double value, long mergeWindow)
+    {
+        if (!c.Keyframes.TryGetValue(prop, out var keys)) c.Keyframes[prop] = keys = new List<Keyframe>();
+        var k = keys.FirstOrDefault(x => Math.Abs(x.Time - lt) <= mergeWindow);
+        if (k == null)
+        {
+            var prev = keys.LastOrDefault(x => x.Time < lt);
+            k = new Keyframe { Time = lt, Easing = prev?.Easing ?? EasingKind.EaseInOut };
+            keys.Add(k);
+            keys.Sort((a, b) => a.Time.CompareTo(b.Time));
+        }
+        k.Value = value;
+        return k;
+    }
+
+    /// <summary>Moves all keyframes by <paramref name="delta"/> (used when the in-point moves).</summary>
+    public static void ShiftKeys(Clip c, long delta)
+    {
+        foreach (var keys in c.Keyframes.Values) foreach (var k in keys) k.Time += delta;
+    }
+
+    /// <summary>Drops keys outside [0, duration] but first pins the boundary values so motion is unchanged.</summary>
+    public static void CropKeys(Clip c)
+    {
+        foreach (var prop in c.Keyframes.Keys.ToList())
+        {
+            var keys = c.Keyframes[prop];
+            if (keys.Count == 0) { c.Keyframes.Remove(prop); continue; }
+            double v0 = Value(c, prop, 0), v1 = Value(c, prop, c.Duration);
+            bool cutStart = keys.Any(k => k.Time < 0), cutEnd = keys.Any(k => k.Time > c.Duration);
+            var easeAtStart = keys.LastOrDefault(k => k.Time <= 0)?.Easing ?? EasingKind.EaseInOut;
+            keys.RemoveAll(k => k.Time < 0 || k.Time > c.Duration);
+            if (cutStart && !keys.Any(k => k.Time == 0)) keys.Insert(0, new Keyframe { Time = 0, Value = v0, Easing = easeAtStart });
+            if (cutEnd && !keys.Any(k => k.Time == c.Duration)) keys.Add(new Keyframe { Time = c.Duration, Value = v1 });
+            keys.Sort((a, b) => a.Time.CompareTo(b.Time));
+        }
+    }
+}
+
+// ====================================================================== effects
+
+public enum EffectType
+{
+    GaussianBlur, DirectionalBlur, RadialBlur, Glow, Sharpen, ChromaticAberration, Vhs, FilmGrain, Shake,
+    WaveWarp, Vignette, LensFlare, ColorCorrect, ColorWheels, Curves, HslSecondary, Lut, ChromaKey, LumaKey, Invert, Mosaic,
+}
+
+public sealed class Effect
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public EffectType Type { get; set; }
+    public bool Enabled { get; set; } = true;
+    public Dictionary<string, double> Params { get; set; } = new();
+    /// <summary>.cube file for the LUT effect.</summary>
+    public string? LutPath { get; set; }
+    public Effect Clone() { var e = (Effect)MemberwiseClone(); e.Params = new(Params); return e; }
+
+    public static Effect Create(EffectType t)
+    {
+        var e = new Effect { Type = t };
+        foreach (var p in EffectCatalog.Get(t).Params) e.Params[p.Name] = p.Default;
+        return e;
+    }
+}
+
+public sealed record EffectParam(string Name, string Label, double Min, double Max, double Default, double Step = 0.01);
+
+public sealed record EffectInfo(EffectType Type, string Name, string Category, EffectParam[] Params)
+{
+    public double Default(string name) => Params.FirstOrDefault(p => p.Name == name)?.Default ?? 0;
+}
+
+/// <summary>Every effect's display name and parameters (ranges drive the inspector sliders).</summary>
+public static class EffectCatalog
+{
+    private static EffectParam P(string n, string l, double min, double max, double d, double step = 0.01) => new(n, l, min, max, d, step);
+
+    public static readonly IReadOnlyList<EffectInfo> All = new EffectInfo[]
+    {
+        new(EffectType.GaussianBlur, "Gaussian blur", "Blur", new[] { P("radius", "Radius (px)", 0, 200, 12, 0.5) }),
+        new(EffectType.DirectionalBlur, "Directional blur", "Blur", new[] { P("angle", "Angle (°)", -180, 180, 0, 1), P("length", "Length (px)", 0, 300, 30, 1) }),
+        new(EffectType.RadialBlur, "Radial (zoom) blur", "Blur", new[] { P("amount", "Amount", 0, 1, 0.2), P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5) }),
+        new(EffectType.Glow, "Glow", "Light", new[] { P("threshold", "Threshold", 0, 1, 0.6), P("radius", "Radius (px)", 0, 150, 24, 0.5), P("intensity", "Intensity", 0, 4, 1.2) }),
+        new(EffectType.LensFlare, "Lens flare", "Light", new[] { P("x", "Position X", 0, 1, 0.75), P("y", "Position Y", 0, 1, 0.25), P("intensity", "Intensity", 0, 2, 0.8), P("size", "Size", 0.05, 1, 0.3) }),
+        new(EffectType.Vignette, "Vignette", "Light", new[] { P("amount", "Amount", 0, 1, 0.5), P("size", "Size", 0.1, 1.5, 0.75), P("softness", "Softness", 0.01, 1, 0.5) }),
+        new(EffectType.Sharpen, "Sharpen", "Detail", new[] { P("amount", "Amount", 0, 3, 0.6) }),
+        new(EffectType.FilmGrain, "Film grain", "Stylize", new[] { P("amount", "Amount", 0, 1, 0.15), P("size", "Grain size", 1, 6, 1.5, 0.1) }),
+        new(EffectType.Vhs, "VHS", "Stylize", new[] { P("amount", "Amount", 0, 1, 0.6) }),
+        new(EffectType.ChromaticAberration, "Chromatic aberration", "Stylize", new[] { P("amount", "Amount (px)", 0, 40, 6, 0.5), P("angle", "Angle (°)", -180, 180, 0, 1) }),
+        new(EffectType.Mosaic, "Mosaic", "Stylize", new[] { P("size", "Block size (px)", 2, 120, 16, 1) }),
+        new(EffectType.Invert, "Invert", "Stylize", new[] { P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.Shake, "Camera shake", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 20, 1), P("frequency", "Frequency (Hz)", 0.1, 30, 6, 0.1), P("rotation", "Rotation (°)", 0, 20, 1.5, 0.1) }),
+        new(EffectType.WaveWarp, "Wave warp", "Distort", new[] { P("amplitude", "Amplitude (px)", 0, 100, 10, 0.5), P("wavelength", "Wavelength (px)", 5, 800, 120, 1), P("speed", "Speed", 0, 10, 1, 0.1) }),
+        new(EffectType.ColorCorrect, "Basic correction", "Colour", new[]
+        {
+            P("exposure", "Exposure (stops)", -4, 4, 0), P("contrast", "Contrast", -1, 1, 0), P("saturation", "Saturation", -1, 1, 0),
+            P("temperature", "Temperature", -1, 1, 0), P("tint", "Tint", -1, 1, 0), P("highlights", "Highlights", -1, 1, 0), P("shadows", "Shadows", -1, 1, 0),
+        }),
+        new(EffectType.ColorWheels, "Colour wheels", "Colour", new[]
+        {
+            P("liftR", "Lift R", -0.5, 0.5, 0), P("liftG", "Lift G", -0.5, 0.5, 0), P("liftB", "Lift B", -0.5, 0.5, 0),
+            P("gammaR", "Gamma R", 0.2, 3, 1), P("gammaG", "Gamma G", 0.2, 3, 1), P("gammaB", "Gamma B", 0.2, 3, 1),
+            P("gainR", "Gain R", 0, 2, 1), P("gainG", "Gain G", 0, 2, 1), P("gainB", "Gain B", 0, 2, 1),
+        }),
+        new(EffectType.Curves, "Curves", "Colour", new[]
+        {
+            P("p0", "Blacks", 0, 1, 0), P("p1", "Shadows", 0, 1, 0.25), P("p2", "Midtones", 0, 1, 0.5), P("p3", "Highlights", 0, 1, 0.75), P("p4", "Whites", 0, 1, 1),
+            P("red", "Red midtone", -0.3, 0.3, 0), P("green", "Green midtone", -0.3, 0.3, 0), P("blue", "Blue midtone", -0.3, 0.3, 0),
+        }),
+        new(EffectType.HslSecondary, "HSL adjust", "Colour", new[]
+        {
+            P("hue", "Target hue (°)", 0, 360, 120, 1), P("range", "Range (°)", 5, 180, 40, 1),
+            P("hueShift", "Hue shift (°)", -180, 180, 0, 1), P("saturation", "Saturation", -1, 1, 0), P("lightness", "Lightness", -1, 1, 0),
+        }),
+        new(EffectType.Lut, "LUT (.cube)", "Colour", new[] { P("intensity", "Intensity", 0, 1, 1) }),
+        new(EffectType.ChromaKey, "Chroma key (green screen)", "Keying", new[]
+        {
+            P("keyR", "Key red", 0, 1, 0), P("keyG", "Key green", 0, 1, 1), P("keyB", "Key blue", 0, 1, 0),
+            P("tolerance", "Tolerance", 0, 1, 0.3), P("softness", "Softness", 0, 1, 0.1), P("spill", "Spill suppression", 0, 1, 0.5),
+        }),
+        new(EffectType.LumaKey, "Luma key", "Keying", new[] { P("threshold", "Threshold", 0, 1, 0.1), P("softness", "Softness", 0, 1, 0.05), P("invert", "Key out brights (0/1)", 0, 1, 0, 1) }),
+    };
+
+    public static EffectInfo Get(EffectType t) => All.First(e => e.Type == t);
+}
+
+// ====================================================================== masks
+
+public enum MaskShape { Rectangle, Ellipse }
+
+/// <summary>Shows only part of a layer. Geometry is a fraction of the layer (top-left origin).</summary>
+public sealed class Mask
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public MaskShape Shape { get; set; } = MaskShape.Ellipse;
+    public double X { get; set; } = 0.25;
+    public double Y { get; set; } = 0.25;
+    public double W { get; set; } = 0.5;
+    public double H { get; set; } = 0.5;
+    /// <summary>Soft edge width in canvas pixels.</summary>
+    public double Feather { get; set; } = 20;
+    /// <summary>Grows (+) or shrinks (−) the mask, in canvas pixels.</summary>
+    public double Expansion { get; set; }
+    public bool Invert { get; set; }
+    public double Opacity { get; set; } = 1;
+    public Mask Clone() => (Mask)MemberwiseClone();
+}
+
+// ====================================================================== text, shapes, particles
+
+public enum TextAlign { Left, Center, Right }
+public enum TextAnimator { None, Typewriter, FadeByCharacter, FadeByWord, SlideUpByLine }
+
+public sealed class TextLayer
+{
+    public string Text { get; set; } = "Your text";
+    public string Font { get; set; } = "Segoe UI";
+    public double Size { get; set; } = 96;
+    public string Color { get; set; } = "#FFFFFF";
+    public bool Bold { get; set; } = true;
+    public bool Italic { get; set; }
+    public TextAlign Align { get; set; } = TextAlign.Center;
+    public double OutlineWidth { get; set; }
+    public string OutlineColor { get; set; } = "#000000";
+    public bool Shadow { get; set; } = true;
+    /// <summary>Box behind the text, e.g. "#99000000". Null = none.</summary>
+    public string? Background { get; set; }
+    public TextAnimator Animator { get; set; } = TextAnimator.None;
+    /// <summary>How long the animator takes to reveal the whole text.</summary>
+    public long AnimatorDuration { get; set; } = Flicks.PerSecond;
+    public TextLayer Clone() => (TextLayer)MemberwiseClone();
+}
+
+public enum ShapeType { Rectangle, RoundedRectangle, Ellipse }
+
+public sealed class ShapeLayer
+{
+    public ShapeType Type { get; set; } = ShapeType.RoundedRectangle;
+    public double Width { get; set; } = 600;
+    public double Height { get; set; } = 340;
+    public double CornerRadius { get; set; } = 40;
+    public string? Fill { get; set; } = "#4C9AFF";
+    public double StrokeWidth { get; set; }
+    public string StrokeColor { get; set; } = "#FFFFFF";
+    /// <summary>Trim paths: only the stroke between these fractions of the outline is drawn.</summary>
+    public double TrimStart { get; set; }
+    public double TrimEnd { get; set; } = 1;
+    /// <summary>Repeater: number of copies and the offset/rotation/scale step between them.</summary>
+    public int Copies { get; set; } = 1;
+    public double CopyOffsetX { get; set; } = 120;
+    public double CopyOffsetY { get; set; }
+    public double CopyRotation { get; set; }
+    public double CopyScale { get; set; } = 1;
+    public ShapeLayer Clone() => (ShapeLayer)MemberwiseClone();
+}
+
+public enum ParticlePreset { Snow, Sparks, Dust, Confetti, Bubbles }
+
+public sealed class ParticleLayer
+{
+    public ParticlePreset Preset { get; set; } = ParticlePreset.Snow;
+    /// <summary>Particles born per second.</summary>
+    public double Rate { get; set; } = 60;
+    /// <summary>Size multiplier.</summary>
+    public double Size { get; set; } = 1;
+    /// <summary>Speed multiplier.</summary>
+    public double Speed { get; set; } = 1;
+    public int Seed { get; set; } = 1;
+    public ParticleLayer Clone() => (ParticleLayer)MemberwiseClone();
+}

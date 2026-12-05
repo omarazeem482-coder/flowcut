@@ -9,7 +9,33 @@ using FlowCut.Core.Time;
 
 namespace FlowCut.Core.Export;
 
-public enum VideoCodec { H264, HEVC, AV1, ProRes422HQ }
+public enum VideoCodec { H264, HEVC, AV1, ProRes422HQ, ProRes4444, WebmVp9Alpha, Gif, PngSequence }
+
+public static class CodecInfo
+{
+    /// <summary>Formats that keep transparency (the canvas background is left transparent).</summary>
+    public static bool HasAlpha(VideoCodec c) => c is VideoCodec.ProRes4444 or VideoCodec.WebmVp9Alpha or VideoCodec.PngSequence;
+    public static bool HasAudio(VideoCodec c) => c is not (VideoCodec.Gif or VideoCodec.PngSequence);
+    public static string Extension(VideoCodec c) => c switch
+    {
+        VideoCodec.ProRes422HQ or VideoCodec.ProRes4444 => ".mov",
+        VideoCodec.WebmVp9Alpha => ".webm",
+        VideoCodec.Gif => ".gif",
+        VideoCodec.PngSequence => ".png",
+        _ => ".mp4",
+    };
+    public static string Label(VideoCodec c) => c switch
+    {
+        VideoCodec.H264 => "H.264 (plays everywhere)",
+        VideoCodec.HEVC => "H.265 / HEVC (smaller)",
+        VideoCodec.AV1 => "AV1 (smallest, newer devices)",
+        VideoCodec.ProRes422HQ => "ProRes 422 HQ (.mov master)",
+        VideoCodec.ProRes4444 => "ProRes 4444 with transparency (.mov)",
+        VideoCodec.WebmVp9Alpha => "WebM VP9 with transparency",
+        VideoCodec.Gif => "Animated GIF",
+        _ => "PNG image sequence (with transparency)",
+    };
+}
 public enum EncoderPreference { Auto, Hardware, Software }
 
 public sealed record ExportPreset(string Id, string Name, int Width, int Height, VideoCodec Codec, double VideoMbps, int AudioKbps, string Container, FrameRate? Rate = null)
@@ -28,6 +54,8 @@ public static class ExportPresets
         new("ig45", "Instagram 4:5", 1080, 1350, VideoCodec.H264, 8, 256, "mp4"),
         new("hevc4k", "4K HEVC (smaller files)", 3840, 2160, VideoCodec.HEVC, 25, 320, "mp4"),
         new("prores", "ProRes 422 HQ master", 1920, 1080, VideoCodec.ProRes422HQ, 0, 1536, "mov"),
+        new("alpha", "Transparent overlay (ProRes 4444)", 1920, 1080, VideoCodec.ProRes4444, 0, 1536, "mov"),
+        new("gif", "GIF (480p, 15 fps)", 854, 480, VideoCodec.Gif, 0, 0, "gif", new FrameRate(15, 1)),
     };
 
     public static ExportPreset? Find(string id) => All.FirstOrDefault(p => p.Id == id);
@@ -79,7 +107,12 @@ public sealed class ExportSettings
 }
 
 /// <summary>One sound source in the export mix.</summary>
-public sealed record AudioMixEntry(string Path, long SourceIn, long SourceLength, long TimelineStart, long Duration, double Speed, double Volume, long FadeIn, long FadeOut);
+public sealed record AudioMixEntry(string Path, long SourceIn, long SourceLength, long TimelineStart, long Duration, double Speed, double Volume, long FadeIn, long FadeOut)
+{
+    public bool Reverse { get; init; }
+    /// <summary>Volume envelope (clip-local seconds, gain) when volume is keyframed; sampled so easing is kept.</summary>
+    public IReadOnlyList<(double T, double V)>? VolumeCurve { get; init; }
+}
 
 /// <summary>What the encoder must mix: the same clips, gains and fades as <see cref="AudioMixer"/>.</summary>
 public sealed class AudioMixPlan
@@ -91,7 +124,22 @@ public sealed class AudioMixPlan
     {
         var plan = new AudioMixPlan { Duration = snap.Sequence.Duration };
         foreach (var (_, c, m) in AudioMixer.AudibleClips(snap.Sequence, snap.FindMedia))
-            plan.Entries.Add(new AudioMixEntry(m.Path, c.SourceIn, c.SourceLength, c.Start, c.Duration, c.Speed, c.Volume, c.FadeIn, c.FadeOut));
+        {
+            if (Animation.IsAnimated(c, Prop.Speed)) continue; // speed-ramped clips are silent (atempo can't follow a curve)
+            List<(double, double)>? curve = null;
+            if (Animation.IsAnimated(c, Prop.Volume))
+            {
+                curve = new();
+                int steps = (int)Math.Clamp(Flicks.ToSeconds(c.Duration) * 8, 2, 60); // ffmpeg expressions nest, so keep it modest
+                for (int i = 0; i <= steps; i++)
+                {
+                    long lt = c.Duration * i / steps;
+                    curve.Add((Flicks.ToSeconds(lt), Animation.Value(c, Prop.Volume, lt)));
+                }
+            }
+            plan.Entries.Add(new AudioMixEntry(m.Path, c.SourceIn, c.SourceLength, c.Start, c.Duration, c.Speed, c.Volume, c.FadeIn, c.FadeOut)
+            { Reverse = c.Reverse, VolumeCurve = curve });
+        }
         return plan;
     }
 }
@@ -109,12 +157,12 @@ public readonly record struct ExportProgress(long Frame, long TotalFrames, doubl
 public static class ExportJob
 {
     public static async Task RunAsync(RenderSnapshot snap, ExportSettings s, IFrameSource source, ICompositor compositor,
-        IFrameSink sink, IProgress<ExportProgress>? progress, CancellationToken ct)
+        IFrameSink sink, IProgress<ExportProgress>? progress, CancellationToken ct, ITextRasterizer? text = null)
     {
         long dur = snap.Sequence.Duration;
         if (dur <= 0) throw new InvalidOperationException("The timeline is empty.");
         long total = s.Rate.FrameCount(dur);
-        var renderer = new FrameRenderer(source, compositor);
+        var renderer = new FrameRenderer(source, compositor, text) { Transparent = CodecInfo.HasAlpha(s.Codec) };
         var pool = Channel.CreateBounded<BgraFrame>(4);
         for (int i = 0; i < 3; i++) pool.Writer.TryWrite(new BgraFrame(s.Width, s.Height));
         var ready = Channel.CreateBounded<BgraFrame>(3);

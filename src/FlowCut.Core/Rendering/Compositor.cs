@@ -38,41 +38,76 @@ public sealed class BgraFrame
         int i = y * Stride + x * 4;
         return (uint)(Data[i + 3] << 24 | Data[i + 2] << 16 | Data[i + 1] << 8 | Data[i]);
     }
+
+    public BgraFrame Copy() => new(Width, Height, (byte[])Data.Clone()) { IsOpaque = IsOpaque, Time = Time };
 }
+
+/// <summary>Per-frame settings for compositing.</summary>
+public sealed record CompositeContext(int SeqWidth, int SeqHeight, double TimeSeconds = 0, bool Transparent = false);
 
 public interface ICompositor
 {
     /// <summary>Draws <paramref name="layers"/> bottom-to-top onto <paramref name="target"/>.</summary>
-    void Composite(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint backgroundArgb);
+    void Composite(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint backgroundArgb, CompositeContext ctx);
 }
 
 /// <summary>
-/// Software compositor: contain-fit bilinear scaling, opacity, blend modes and
-/// transition geometry, parallel by row. It is the reference implementation the
-/// Phase 2 Direct3D 11 compositor is tested against, and the no-GPU fallback.
+/// Software compositor: affine transforms with bilinear sampling, feathered masks, effects,
+/// adjustment layers, blend modes, transition reveals and correct alpha. It is the reference
+/// implementation the Direct3D compositor is tested against, and the no-GPU fallback.
 /// </summary>
 public sealed class CpuCompositor : ICompositor
 {
-    public void Composite(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint backgroundArgb)
+    /// <summary>Simple form used by tests: the canvas is the target size.</summary>
+    public void Composite(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint backgroundArgb) =>
+        Composite(target, layers, frameFor, backgroundArgb, new CompositeContext(target.Width, target.Height));
+
+    public void Composite(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint backgroundArgb, CompositeContext ctx)
     {
-        target.Fill(backgroundArgb);
+        target.Fill(ctx.Transparent ? 0x00000000u : backgroundArgb);
+        double k = target.Width / (double)ctx.SeqWidth;
         foreach (var l in layers)
         {
             if (l.Opacity <= 0.0005) continue;
-            if (l.Kind == LayerKind.Solid) DrawSolid(target, l);
-            else
+            if (l.Kind == LayerKind.Adjustment)
             {
-                var src = frameFor(l);
-                if (src != null) DrawFrame(target, src, l);
+                if (l.Effects.Count == 0) continue;
+                var adjusted = EffectEngine.Apply(target.Copy(), l.Effects, 1 / k, l, ctx);
+                var al = l with { ContentW = ctx.SeqWidth, ContentH = ctx.SeqHeight, Transform = Affine.Identity, Effects = Array.Empty<ResolvedEffect>() };
+                DrawFrame(target, adjusted, al, k, ctx, adjusted.Width / (double)ctx.SeqWidth);
+                continue;
             }
+            BgraFrame? src;
+            if (l.Kind == LayerKind.Solid && l.Clip == null && l.Masks.Count == 0 && l.Effects.Count == 0 && l.Dissolve == null && l.RevealCircle == null)
+            {
+                DrawSolidFast(target, l);
+                continue;
+            }
+            src = l.Kind == LayerKind.Solid ? SolidFrame(l.SolidArgb) : frameFor(l);
+            if (src == null) continue;
+            var lay = l;
+            if (lay.ContentW <= 0)
+            {
+                // Legacy/simple layers: contain-fit the source, then offset/scale as fractions of the canvas.
+                double fit = Math.Min(ctx.SeqWidth / (double)src.Width, ctx.SeqHeight / (double)src.Height) * l.Scale;
+                lay = l with
+                {
+                    ContentW = src.Width, ContentH = src.Height,
+                    Transform = Affine.Translate((ctx.SeqWidth - src.Width * fit) / 2 + l.OffsetX * ctx.SeqWidth, (ctx.SeqHeight - src.Height * fit) / 2 + l.OffsetY * ctx.SeqHeight)
+                        .Then(Affine.ScaleBy(fit, fit)),
+                };
+            }
+            // How many source pixels make up one canvas (sequence) pixel: effect sizes are given in canvas pixels.
+            double srcPerSeqPx = src.Width / (lay.ContentW * Math.Max(1e-6, lay.Transform.ScaleFactor));
+            if (lay.Effects.Count > 0) src = EffectEngine.Apply(src.Copy(), lay.Effects, srcPerSeqPx, lay, ctx);
+            DrawFrame(target, src, lay, k, ctx, srcPerSeqPx);
         }
     }
 
-    private static (int x0, int y0, int x1, int y1) RevealPixels(BgraFrame t, NRect r) =>
-        ((int)Math.Round(r.X * t.Width), (int)Math.Round(r.Y * t.Height),
-         (int)Math.Round((r.X + r.W) * t.Width), (int)Math.Round((r.Y + r.H) * t.Height));
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, BgraFrame> Solids = new();
+    private static BgraFrame SolidFrame(uint argb) => Solids.GetOrAdd(argb, c => { var f = new BgraFrame(4, 4); f.Fill(c); f.IsOpaque = c >> 24 == 255; return f; });
 
-    private static void DrawSolid(BgraFrame t, Layer l)
+    private static void DrawSolidFast(BgraFrame t, Layer l)
     {
         var (x0, y0, x1, y1) = RevealPixels(t, l.Reveal);
         x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min(t.Width, x1); y1 = Math.Min(t.Height, y1);
@@ -82,101 +117,185 @@ public sealed class CpuCompositor : ICompositor
         Parallel.For(y0, y1, y =>
         {
             var row = t.Data.AsSpan(y * t.Stride, t.Stride);
-            for (int x = x0; x < x1; x++)
-            {
-                int i = x * 4;
-                row[i] = Blend(mode, sb, row[i], a);
-                row[i + 1] = Blend(mode, sg, row[i + 1], a);
-                row[i + 2] = Blend(mode, sr, row[i + 2], a);
-                row[i + 3] = 255;
-            }
+            for (int x = x0; x < x1; x++) Put(row, x * 4, sb, sg, sr, a, mode);
         });
     }
 
-    private static void DrawFrame(BgraFrame t, BgraFrame s, Layer l)
+    private static (int x0, int y0, int x1, int y1) RevealPixels(BgraFrame t, NRect r) =>
+        ((int)Math.Round(r.X * t.Width), (int)Math.Round(r.Y * t.Height),
+         (int)Math.Round((r.X + r.W) * t.Width), (int)Math.Round((r.Y + r.H) * t.Height));
+
+    /// <summary>Draws <paramref name="s"/> through the layer's transform, masks and reveals.</summary>
+    private static void DrawFrame(BgraFrame t, BgraFrame s, Layer l, double k, CompositeContext ctx, double srcPerSeqPx)
     {
         int W = t.Width, H = t.Height;
-        // Contain-fit into the canvas, then scale and offset.
-        double fit = Math.Min(W / (double)s.Width, H / (double)s.Height) * l.Scale;
-        if (fit <= 0) return;
-        double dw = s.Width * fit, dh = s.Height * fit;
-        double dx = (W - dw) / 2 + l.OffsetX * W;
-        double dy = (H - dh) / 2 + l.OffsetY * H;
+        // Source pixel → target pixel
+        var M = Affine.ScaleBy(k, k).Then(l.Transform).Then(Affine.ScaleBy(l.ContentW / s.Width, l.ContentH / s.Height));
+        if (Math.Abs(M.Det) < 1e-9) return;
+        var inv = M.Invert();
+        // Bounding box of the transformed source
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var (cx, cy) in new[] { (0.0, 0.0), (s.Width, 0.0), (0.0, s.Height), ((double)s.Width, (double)s.Height) })
+        {
+            var (px, py) = M.Apply(cx, cy);
+            minX = Math.Min(minX, px); maxX = Math.Max(maxX, px); minY = Math.Min(minY, py); maxY = Math.Max(maxY, py);
+        }
         var (rx0, ry0, rx1, ry1) = RevealPixels(t, l.Reveal);
-        int x0 = Math.Max(Math.Max(0, rx0), (int)Math.Floor(dx));
-        int y0 = Math.Max(Math.Max(0, ry0), (int)Math.Floor(dy));
-        int x1 = Math.Min(Math.Min(W, rx1), (int)Math.Ceiling(dx + dw));
-        int y1 = Math.Min(Math.Min(H, ry1), (int)Math.Ceiling(dy + dh));
+        int x0 = Math.Max(Math.Max(0, rx0), (int)Math.Floor(minX)), y0 = Math.Max(Math.Max(0, ry0), (int)Math.Floor(minY));
+        int x1 = Math.Min(Math.Min(W, rx1), (int)Math.Ceiling(maxX)), y1 = Math.Min(Math.Min(H, ry1), (int)Math.Ceiling(maxY));
         if (x0 >= x1 || y0 >= y1) return;
 
         float op = (float)l.Opacity;
         var mode = l.Blend;
-        double inv = 1.0 / fit;
-        bool identity = Math.Abs(fit - 1) < 1e-9 && Math.Abs(dx - Math.Round(dx)) < 1e-9 && Math.Abs(dy - Math.Round(dy)) < 1e-9;
+        bool plain = l.Masks.Count == 0 && l.RevealCircle == null && l.Dissolve == null;
 
-        // Fast path (the common case): an opaque, unscaled, fully visible layer is a straight copy.
-        if (identity && s.IsOpaque && op >= 0.9995f && mode == BlendMode.Normal)
+        // Fast path: an opaque, unscaled, axis-aligned layer is a straight copy.
+        if (plain && s.IsOpaque && op >= 0.9995f && mode == BlendMode.Normal && !ctx.Transparent
+            && Math.Abs(M.A - 1) < 1e-9 && Math.Abs(M.D - 1) < 1e-9 && M.IsAxisAligned
+            && Math.Abs(M.Tx - Math.Round(M.Tx)) < 1e-9 && Math.Abs(M.Ty - Math.Round(M.Ty)) < 1e-9)
         {
-            int ox = (int)Math.Round(dx), oy = (int)Math.Round(dy);
+            int ox = (int)Math.Round(M.Tx), oy = (int)Math.Round(M.Ty);
             int bytes = (x1 - x0) * 4;
-            Parallel.For(y0, y1, y =>
-                Buffer.BlockCopy(s.Data, (y - oy) * s.Stride + (x0 - ox) * 4, t.Data, y * t.Stride + x0 * 4, bytes));
+            Parallel.For(y0, y1, y => Buffer.BlockCopy(s.Data, (y - oy) * s.Stride + (x0 - ox) * 4, t.Data, y * t.Stride + x0 * 4, bytes));
             return;
         }
 
-        // Precompute horizontal sample positions once per frame.
-        int n = x1 - x0;
-        var sx0 = new int[n]; var sx1 = new int[n]; var fx = new float[n];
-        for (int i = 0; i < n; i++)
-        {
-            double sx = (x0 + i + 0.5 - dx) * inv - 0.5;
-            int a = (int)Math.Floor(sx);
-            fx[i] = (float)(sx - a);
-            sx0[i] = Math.Clamp(a, 0, s.Width - 1) * 4;
-            sx1[i] = Math.Clamp(a + 1, 0, s.Width - 1) * 4;
-        }
+        var masks = l.Masks;
+        // Feather/expansion come in canvas pixels; convert to source pixels once.
+        double maskPxToSrc = srcPerSeqPx;
+        double diag = Math.Sqrt(W * (double)W + H * (double)H);
+        double cxC = W / 2.0, cyC = H / 2.0;
+        double? circleR = l.RevealCircle * diag;
+        double dissolve = l.Dissolve ?? -1;
 
         Parallel.For(y0, y1, y =>
         {
             var dst = t.Data.AsSpan(y * t.Stride, t.Stride);
-            double sy = (y + 0.5 - dy) * inv - 0.5;
-            int ya = (int)Math.Floor(sy);
-            float fy = identity ? 0 : (float)(sy - ya);
-            var r0 = s.Data.AsSpan(Math.Clamp(ya, 0, s.Height - 1) * s.Stride, s.Stride);
-            var r1 = s.Data.AsSpan(Math.Clamp(ya + 1, 0, s.Height - 1) * s.Stride, s.Stride);
-            for (int i = 0; i < n; i++)
+            for (int x = x0; x < x1; x++)
             {
-                int di = (x0 + i) * 4;
-                int a0 = sx0[i], a1 = sx1[i];
-                float wx = identity ? 0 : fx[i];
-                float w00 = (1 - wx) * (1 - fy), w10 = wx * (1 - fy), w01 = (1 - wx) * fy, w11 = wx * fy;
-                float sa = (r0[a0 + 3] * w00 + r0[a1 + 3] * w10 + r1[a0 + 3] * w01 + r1[a1 + 3] * w11) / 255f;
-                float alpha = op * sa;
-                if (alpha <= 0.0005f) continue;
-                for (int ch = 0; ch < 3; ch++)
+                var (sx, sy) = inv.Apply(x + 0.5, y + 0.5);
+                sx -= 0.5; sy -= 0.5;
+                if (sx < -1 || sy < -1 || sx > s.Width || sy > s.Height) continue;
+                Sample(s, sx, sy, out float b, out float g, out float r, out float a);
+                if (a <= 0.0005f) continue;
+                float cov = 1;
+                if (masks.Count > 0) cov *= MaskCoverage(masks, (sx + 0.5) / s.Width, (sy + 0.5) / s.Height, s.Width, s.Height, maskPxToSrc);
+                if (circleR is double cr)
                 {
-                    float sv = r0[a0 + ch] * w00 + r0[a1 + ch] * w10 + r1[a0 + ch] * w01 + r1[a1 + ch] * w11;
-                    dst[di + ch] = Blend(mode, sv, dst[di + ch], alpha);
+                    double d = Math.Sqrt((x + 0.5 - cxC) * (x + 0.5 - cxC) + (y + 0.5 - cyC) * (y + 0.5 - cyC));
+                    cov *= (float)Math.Clamp(cr - d + 0.5, 0, 1);
                 }
-                dst[di + 3] = 255;
+                if (dissolve >= 0)
+                {
+                    // Ink: low-frequency noise threshold sweeps across the frame.
+                    double n = (Noise.Smooth(x / 47.0 + Noise.Smooth(y / 53.0, 7) * 3, 3) + 1) / 2 * 0.7 + (Noise.Hash2(x / 3, y / 3, 5) + 1) / 2 * 0.3;
+                    cov *= (float)Math.Clamp((dissolve * 1.2 - n) / 0.08 + 0.5, 0, 1);
+                }
+                float alpha = op * a * cov;
+                if (alpha <= 0.0005f) continue;
+                Put(dst, x * 4, b, g, r, alpha, mode);
             }
         });
     }
 
-    /// <summary>Blends source value <paramref name="s"/> over destination <paramref name="d"/> (0..255) with coverage <paramref name="a"/>.</summary>
+    /// <summary>Bilinear sample with transparent outside the image (gives anti-aliased edges).</summary>
+    private static void Sample(BgraFrame s, double sx, double sy, out float b, out float g, out float r, out float a)
+    {
+        int ix = (int)Math.Floor(sx), iy = (int)Math.Floor(sy);
+        float fx = (float)(sx - ix), fy = (float)(sy - iy);
+        float wb = 0, wg = 0, wr = 0, wa = 0;
+        Tap(s, ix, iy, (1 - fx) * (1 - fy), ref wb, ref wg, ref wr, ref wa);
+        Tap(s, ix + 1, iy, fx * (1 - fy), ref wb, ref wg, ref wr, ref wa);
+        Tap(s, ix, iy + 1, (1 - fx) * fy, ref wb, ref wg, ref wr, ref wa);
+        Tap(s, ix + 1, iy + 1, fx * fy, ref wb, ref wg, ref wr, ref wa);
+        if (wa <= 1e-6f) { b = g = r = a = 0; return; }
+        // Colours were accumulated premultiplied; return straight colour.
+        b = wb / wa; g = wg / wa; r = wr / wa; a = wa;
+    }
+
+    private static void Tap(BgraFrame s, int x, int y, float w, ref float b, ref float g, ref float r, ref float a)
+    {
+        if (w <= 0 || x < 0 || y < 0 || x >= s.Width || y >= s.Height) return;
+        int i = y * s.Stride + x * 4;
+        float pa = s.Data[i + 3] / 255f * w;
+        b += s.Data[i] * pa; g += s.Data[i + 1] * pa; r += s.Data[i + 2] * pa; a += pa;
+    }
+
+    /// <summary>Union of masks with feathering, in layer-normalised coordinates.</summary>
+    private static float MaskCoverage(IReadOnlyList<Mask> masks, double u, double v, int sw, int sh, double pxToSrc)
+    {
+        float any = 0;
+        bool anyAdd = false;
+        float inv = 1;
+        foreach (var m in masks)
+        {
+            double feather = Math.Max(0.5, m.Feather * pxToSrc), grow = m.Expansion * pxToSrc;
+            // Signed distance (in source pixels) from the mask edge; negative = inside.
+            double px = u * sw, py = v * sh;
+            double mx = m.X * sw - grow, my = m.Y * sh - grow, mw = m.W * sw + 2 * grow, mh = m.H * sh + 2 * grow;
+            double d;
+            if (m.Shape == MaskShape.Ellipse)
+            {
+                double rx = Math.Max(1e-6, mw / 2), ry = Math.Max(1e-6, mh / 2);
+                double nx = (px - (mx + rx)) / rx, ny = (py - (my + ry)) / ry;
+                d = (Math.Sqrt(nx * nx + ny * ny) - 1) * Math.Min(rx, ry);
+            }
+            else
+            {
+                double qx = Math.Abs(px - (mx + mw / 2)) - mw / 2, qy = Math.Abs(py - (my + mh / 2)) - mh / 2;
+                d = Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0)) + Math.Min(Math.Max(qx, qy), 0);
+            }
+            float c = (float)Math.Clamp(0.5 - d / feather, 0, 1) * (float)m.Opacity;
+            if (m.Invert) inv *= 1 - c;
+            else { any = Math.Max(any, c); anyAdd = true; }
+        }
+        return (anyAdd ? any : 1) * inv;
+    }
+
+    /// <summary>Blends straight colour (b,g,r) with coverage a over the destination pixel, keeping alpha correct.</summary>
+    private static void Put(Span<byte> dst, int i, float b, float g, float r, float a, BlendMode mode)
+    {
+        float da = dst[i + 3] / 255f;
+        if (da >= 0.999f)
+        {
+            dst[i] = Blend(mode, b, dst[i], a);
+            dst[i + 1] = Blend(mode, g, dst[i + 1], a);
+            dst[i + 2] = Blend(mode, r, dst[i + 2], a);
+            dst[i + 3] = 255;
+            return;
+        }
+        // Transparent destination (alpha export): Porter-Duff "over" with the blend result.
+        float oa = a + da * (1 - a);
+        if (oa <= 1e-6f) return;
+        // Blend modes only apply where something is underneath, weighted by how opaque it is.
+        float Mix(float s, byte d) { float m = s + (BlendValue(mode, s, d) - s) * da; return (m * a + d * da * (1 - a)) / oa; }
+        dst[i] = (byte)Math.Clamp((int)(Mix(b, dst[i]) + 0.5f), 0, 255);
+        dst[i + 1] = (byte)Math.Clamp((int)(Mix(g, dst[i + 1]) + 0.5f), 0, 255);
+        dst[i + 2] = (byte)Math.Clamp((int)(Mix(r, dst[i + 2]) + 0.5f), 0, 255);
+        dst[i + 3] = (byte)Math.Clamp((int)(oa * 255 + 0.5f), 0, 255);
+    }
+
+    private static float BlendValue(BlendMode mode, float s, float d) => mode switch
+    {
+        BlendMode.Add => Math.Min(255f, s + d),
+        BlendMode.Multiply => s * d / 255f,
+        BlendMode.Screen => 255f - (255f - s) * (255f - d) / 255f,
+        BlendMode.Overlay => d < 128 ? 2 * s * d / 255f : 255f - 2 * (255f - s) * (255f - d) / 255f,
+        BlendMode.Darken => Math.Min(s, d),
+        BlendMode.Lighten => Math.Max(s, d),
+        BlendMode.SoftLight => SoftLight(s / 255f, d / 255f) * 255f,
+        BlendMode.Difference => Math.Abs(s - d),
+        _ => s,
+    };
+
+    private static float SoftLight(float s, float d) =>
+        s <= 0.5f ? d - (1 - 2 * s) * d * (1 - d) : d + (2 * s - 1) * ((d <= 0.25f ? ((16 * d - 12) * d + 4) * d : MathF.Sqrt(d)) - d);
+
+    /// <summary>Blends source value <paramref name="s"/> over destination <paramref name="dByte"/> (0..255) with coverage <paramref name="a"/>.</summary>
     internal static byte Blend(BlendMode mode, float s, byte dByte, float a)
     {
         float d = dByte;
-        float m = mode switch
-        {
-            BlendMode.Add => Math.Min(255f, s + d),
-            BlendMode.Multiply => s * d / 255f,
-            BlendMode.Screen => 255f - (255f - s) * (255f - d) / 255f,
-            BlendMode.Overlay => d < 128 ? 2 * s * d / 255f : 255f - 2 * (255f - s) * (255f - d) / 255f,
-            BlendMode.Darken => Math.Min(s, d),
-            BlendMode.Lighten => Math.Max(s, d),
-            _ => s,
-        };
+        float m = BlendValue(mode, s, d);
         float v = d + (m - d) * a;
         return (byte)Math.Clamp((int)(v + 0.5f), 0, 255);
     }

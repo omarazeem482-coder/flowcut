@@ -40,7 +40,8 @@ public static class HardwareEncoderDetector
         ("hevc_mf", VideoCodec.HEVC, GpuVendor.MediaFoundation), ("libx265", VideoCodec.HEVC, GpuVendor.None),
         ("av1_nvenc", VideoCodec.AV1, GpuVendor.Nvidia), ("av1_amf", VideoCodec.AV1, GpuVendor.Amd), ("av1_qsv", VideoCodec.AV1, GpuVendor.Intel),
         ("libsvtav1", VideoCodec.AV1, GpuVendor.None), ("libaom-av1", VideoCodec.AV1, GpuVendor.None),
-        ("prores_ks", VideoCodec.ProRes422HQ, GpuVendor.None),
+        ("prores_ks", VideoCodec.ProRes422HQ, GpuVendor.None), ("prores_ks", VideoCodec.ProRes4444, GpuVendor.None),
+        ("libvpx-vp9", VideoCodec.WebmVp9Alpha, GpuVendor.None), ("gif", VideoCodec.Gif, GpuVendor.None), ("png", VideoCodec.PngSequence, GpuVendor.None),
     };
 
     private static Task<IReadOnlyList<EncoderInfo>>? _cached;
@@ -96,7 +97,7 @@ public static class FfmpegArgs
 {
     private static string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
-    public static bool IsMov(VideoCodec c) => c == VideoCodec.ProRes422HQ;
+    public static bool IsMov(VideoCodec c) => c is VideoCodec.ProRes422HQ or VideoCodec.ProRes4444;
 
     /// <summary>Video encoder options for a given encoder name.</summary>
     public static List<string> Video(string encoder, ExportSettings s)
@@ -104,13 +105,26 @@ public static class FfmpegArgs
         long br = (long)(s.VideoMbps * 1_000_000);
         string b = br.ToString(CultureInfo.InvariantCulture), max = (br * 3 / 2).ToString(CultureInfo.InvariantCulture), buf = (br * 2).ToString(CultureInfo.InvariantCulture);
         bool nv12 = encoder.EndsWith("_qsv") || encoder.EndsWith("_mf");
-        string pix = encoder == "prores_ks" ? "yuv422p10le" : nv12 ? "nv12" : "yuv420p";
+        string pix = s.Codec switch
+        {
+            VideoCodec.ProRes4444 => "yuva444p10le",
+            VideoCodec.ProRes422HQ => "yuv422p10le",
+            VideoCodec.WebmVp9Alpha => "yuva420p",
+            _ => nv12 ? "nv12" : "yuv420p",
+        };
+        if (s.Codec == VideoCodec.PngSequence) return new List<string> { "-c:v", "png", "-pix_fmt", "rgba" };
+        if (s.Codec == VideoCodec.Gif)
+            // Two-pass palette in one graph: good colours, small files.
+            return new List<string> { "-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4", "-c:v", "gif", "-loop", "0" };
         // RGB→YUV with BT.709 matrix (swscale defaults to BT.601, which shifts colours in HD/4K).
         var a = new List<string> { "-vf", $"scale=out_color_matrix=bt709:out_range=tv,format={pix}", "-c:v", encoder };
         switch (encoder)
         {
             case "prores_ks":
-                a.AddRange(new[] { "-profile:v", "3", "-vendor", "apl0" });
+                a.AddRange(new[] { "-profile:v", s.Codec == VideoCodec.ProRes4444 ? "4" : "3", "-vendor", "apl0" });
+                break;
+            case "libvpx-vp9":
+                a.AddRange(new[] { "-b:v", b, "-deadline", "good", "-cpu-used", "2", "-row-mt", "1" });
                 break;
             case var e when e.EndsWith("_nvenc"):
                 a.AddRange(new[] { "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-b:v", b, "-maxrate", max, "-bufsize", buf, "-spatial-aq", "1" });
@@ -138,6 +152,7 @@ public static class FfmpegArgs
                 break;
         }
         if (s.Codec == VideoCodec.HEVC) a.AddRange(new[] { "-tag:v", "hvc1" }); // plays in Windows Photos, QuickTime, phones
+        if (CodecInfo.HasAlpha(s.Codec)) { a.AddRange(new[] { "-g", ((int)Math.Round(s.Rate.Value * 2)).ToString() }); return a; }
         a.AddRange(new[] { "-g", ((int)Math.Round(s.Rate.Value * 2)).ToString(), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv" });
         return a;
     }
@@ -164,8 +179,9 @@ public static class FfmpegArgs
         {
             inputs.AddRange(new[] { "-ss", F(Flicks.ToSeconds(e.SourceIn)), "-t", F(Flicks.ToSeconds(e.SourceLength)), "-i", e.Path });
             var f = new List<string> { "aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo" };
+            if (e.Reverse) f.Add("areverse");
             f.AddRange(Atempo(e.Speed));
-            f.Add("volume=" + F(e.Volume));
+            f.Add(e.VolumeCurve is { Count: > 1 } curve ? $"volume='{VolumeExpr(curve)}':eval=frame" : "volume=" + F(e.Volume));
             double dur = Flicks.ToSeconds(e.Duration);
             if (e.FadeIn > 0) f.Add($"afade=t=in:st=0:d={F(Flicks.ToSeconds(e.FadeIn))}");
             if (e.FadeOut > 0) f.Add($"afade=t=out:st={F(Math.Max(0, dur - Flicks.ToSeconds(e.FadeOut)))}:d={F(Flicks.ToSeconds(e.FadeOut))}");
@@ -180,12 +196,26 @@ public static class FfmpegArgs
         return (inputs, string.Join(";", parts));
     }
 
+    /// <summary>Piecewise-linear gain over clip time t, as an ffmpeg expression.</summary>
+    internal static string VolumeExpr(IReadOnlyList<(double T, double V)> pts)
+    {
+        string expr = F(pts[^1].V);
+        for (int i = pts.Count - 2; i >= 0; i--)
+        {
+            var (t0, v0) = pts[i]; var (t1, v1) = pts[i + 1];
+            double span = Math.Max(1e-6, t1 - t0);
+            // Commas are safe: the whole expression is single-quoted in the filter graph.
+            expr = $"if(lt(t,{F(t1)}),{F(v0)}+({F(v1 - v0)})*(t-{F(t0)})/{F(span)},{expr})";
+        }
+        return expr;
+    }
+
     /// <summary>The complete export command line, minus the executable.</summary>
     public static List<string> Export(ExportSettings s, AudioMixPlan plan, string encoder)
     {
         var a = new List<string> { "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{s.Width}x{s.Height}", "-framerate", $"{s.Rate.Numerator}/{s.Rate.Denominator}", "-i", "pipe:0" };
-        var (inputs, graph) = Audio(plan, 1);
+        var (inputs, graph) = CodecInfo.HasAudio(s.Codec) ? Audio(plan, 1) : (new List<string>(), null);
         a.AddRange(inputs);
         if (graph != null) a.AddRange(new[] { "-filter_complex", graph, "-map", "0:v", "-map", "[aout]" });
         else a.AddRange(new[] { "-map", "0:v" });
@@ -193,12 +223,14 @@ public static class FfmpegArgs
         if (graph != null)
         {
             if (IsMov(s.Codec)) a.AddRange(new[] { "-c:a", "pcm_s16le" });
+            else if (s.Codec == VideoCodec.WebmVp9Alpha) a.AddRange(new[] { "-c:a", "libopus", "-b:a", Math.Min(510, s.AudioKbps) + "k" });
             else a.AddRange(new[] { "-c:a", "aac", "-b:a", s.AudioKbps + "k" });
         }
         long frames = s.Rate.FrameCount(plan.Duration);
         a.AddRange(new[] { "-t", F(Flicks.ToSeconds(s.Rate.FrameToTime(frames))) });
-        if (!IsMov(s.Codec)) a.AddRange(new[] { "-movflags", "+faststart" });
-        a.Add(s.OutputPath);
+        if (Path.GetExtension(s.OutputPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) a.AddRange(new[] { "-movflags", "+faststart" });
+        // PNG sequences are numbered files next to the chosen name: name_00001.png, name_00002.png…
+        a.Add(s.Codec == VideoCodec.PngSequence ? Path.Combine(Path.GetDirectoryName(s.OutputPath) ?? "", Path.GetFileNameWithoutExtension(s.OutputPath) + "_%05d.png") : s.OutputPath);
         return a;
     }
 }
