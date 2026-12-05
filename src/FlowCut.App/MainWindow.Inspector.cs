@@ -220,6 +220,7 @@ public sealed partial class MainWindow
             if (clip.Kind == ClipKind.Adjustment)
                 p.Children.Add(Note("Effects on an adjustment layer apply to everything on the tracks below it. Add effects from the Effects tab."));
 
+            if (clip.Kind is not (ClipKind.Adjustment or ClipKind.Null or ClipKind.Camera)) BuildAnimationSection(p, clip);
             if (clip.Kind != ClipKind.Adjustment)
             {
                 p.Children.Add(Ui.Header("Transform"));
@@ -319,6 +320,48 @@ public sealed partial class MainWindow
         Act("Delete", () => _session.DeleteSelected(false));
         Act("Ripple delete", () => _session.DeleteSelected(true));
         p.Children.Add(actions);
+    }
+
+    // ---------------------------------------------------------------- one-click animations (CapCut style)
+
+    private AnimPhase _animPhase = AnimPhase.In;
+
+    private void BuildAnimationSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id;
+        p.Children.Add(Ui.Header("Animation"));
+        var tabs = new SelectorBar();
+        foreach (var ph in new[] { AnimPhase.In, AnimPhase.Out, AnimPhase.Loop })
+            tabs.Items.Add(new SelectorBarItem { Text = ph == AnimPhase.In ? "In" : ph == AnimPhase.Out ? "Out" : "Loop", Tag = ph, IsSelected = ph == _animPhase });
+        p.Children.Add(tabs);
+        double maxLen = Math.Max(0.1, Math.Min(5, Flicks.ToSeconds(clip.Duration) / 2));
+        var len = Ui.Slider(Math.Min(0.5, maxLen), 0.1, maxLen, 0.05);
+        var lenRow = Ui.Row("Duration (s)", len);
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 96, ItemHeight = 34, Margin = new Thickness(0, 4, 0, 0) };
+        void Fill()
+        {
+            grid.Children.Clear();
+            lenRow.Visibility = _animPhase == AnimPhase.Loop ? Visibility.Collapsed : Visibility.Visible;
+            var none = new Button { Content = "None", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4), FontSize = 12 };
+            none.Click += (_, _) => _session.ClearAnimation(id, _animPhase, len.Value);
+            grid.Children.Add(none);
+            foreach (var pr in AnimationPresets.All.Where(x => x.Phase == _animPhase))
+            {
+                var b = new Button { Content = pr.Name, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4), FontSize = 12 };
+                b.Click += (_, _) =>
+                {
+                    _session.ApplyAnimation(id, pr.Id, pr.Phase, len.Value);
+                    // Show it right away, like CapCut: jump to where it happens and play.
+                    _session.SetPlayhead(pr.Phase == AnimPhase.Out ? Math.Max(clip.Start, clip.End - Flicks.FromSeconds(len.Value + 0.3)) : clip.Start);
+                    _player.Play();
+                };
+                grid.Children.Add(b);
+            }
+        }
+        tabs.SelectionChanged += (_, _) => { if (tabs.SelectedItem?.Tag is AnimPhase ph) { _animPhase = ph; Fill(); } };
+        Fill();
+        p.Children.Add(grid);
+        p.Children.Add(lenRow);
     }
 
     // ---------------------------------------------------------------- text, shape, particles

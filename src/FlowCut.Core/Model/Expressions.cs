@@ -152,7 +152,16 @@ public static class Expressions
     {
         public int Pos;
         public bool End => Pos >= s.Length;
-        public void SkipWs() { while (!End && (char.IsWhiteSpace(s[Pos]) || s[Pos] == ';')) Pos++; }
+        public void SkipWs()
+        {
+            while (!End)
+            {
+                if (char.IsWhiteSpace(s[Pos]) || s[Pos] == ';') Pos++;
+                else if (s[Pos] == '/' && Pos + 1 < s.Length && s[Pos + 1] == '*') { int e = s.IndexOf("*/", Pos + 2, StringComparison.Ordinal); Pos = e < 0 ? s.Length : e + 2; }
+                else if (s[Pos] == '/' && Pos + 1 < s.Length && s[Pos + 1] == '/') { int e = s.IndexOf('\n', Pos); Pos = e < 0 ? s.Length : e + 1; }
+                else break;
+            }
+        }
         private bool Eat(string t) { SkipWs(); if (string.CompareOrdinal(s, Pos, t, 0, t.Length) == 0) { Pos += t.Length; return true; } return false; }
         private void Need(string t) { if (!Eat(t)) throw new ExprException($"Expected '{t}' at position {Pos + 1}."); }
 

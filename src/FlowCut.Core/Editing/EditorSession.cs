@@ -581,6 +581,22 @@ public sealed class EditorSession
         return true;
     });
 
+    /// <summary>Applies a CapCut-style In/Out/Loop animation preset (replacing the previous one in that slot).</summary>
+    public bool ApplyAnimation(Guid clipId, string presetId, AnimPhase phase, double seconds) =>
+        Execute($"Animation: {presetId}", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track, Clip c)) return false;
+            AnimationPresets.Apply(c, presetId, phase, seq.Rate.Snap(Flicks.FromSeconds(seconds)), seq.Width, seq.Height);
+            return true;
+        });
+
+    public bool ClearAnimation(Guid clipId, AnimPhase phase, double seconds) => Execute("Remove animation", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        AnimationPresets.Clear(c, phase, Flicks.FromSeconds(seconds));
+        return true;
+    });
+
     // ------------------------------------------------------------------ keyframes on the timeline
 
     /// <summary>Clip-local times that hold at least one keyframe (any property), sorted.</summary>

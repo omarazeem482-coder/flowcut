@@ -259,3 +259,36 @@ public class TimelineKeyframeTests
         Assert.Contains(S(3.5), EditorSession.KeyTimes(s.Sequence.Find(a.Id)!.Value.Clip));
     }
 }
+
+public class AnimationPresetTests
+{
+    [Fact]
+    public void InOutLoop_PresetsAnimateAroundTheClipsOwnPose()
+    {
+        var s = new EditorSession();
+        s.SetCanvas(1000, 500);
+        var a = s.AddGenerated(ClipKind.Text, 0, c => { c.X = 50; c.Scale = 2; }, S(4))!;
+        Assert.True(s.ApplyAnimation(a.Id, "zoom", AnimPhase.In, 0.5));
+        Clip C() => s.Sequence.Find(a.Id)!.Value.Clip;
+        Assert.Equal(0.8, Animation.Value(C(), Prop.Scale, 0), 6);
+        Assert.Equal(2, Animation.Value(C(), Prop.Scale, S(0.5)), 6);
+        Assert.Equal(2, Animation.Value(C(), Prop.Scale, S(2)), 6);
+        Assert.Equal(0, Animation.Value(C(), Prop.Opacity, 0), 6);
+
+        Assert.True(s.ApplyAnimation(a.Id, "left", AnimPhase.Out, 1));
+        Assert.Equal(50, Animation.Value(C(), Prop.X, S(3)), 6);
+        Assert.Equal(-950, Animation.Value(C(), Prop.X, S(4)), 6);
+        Assert.Equal(2, Animation.Value(C(), Prop.Scale, S(3.5)), 6); // the In animation is untouched
+
+        Assert.True(s.ApplyAnimation(a.Id, "fade", AnimPhase.In, 0.5)); // replaces the zoom-in
+        Assert.Equal(2, Animation.Value(C(), Prop.Scale, 0), 6);
+
+        Assert.True(s.ApplyAnimation(a.Id, "pulse", AnimPhase.Loop, 1));
+        Assert.NotEqual(2, Animation.Value(C(), Prop.Scale, S(1.2)));
+        Assert.True(s.ClearAnimation(a.Id, AnimPhase.Loop, 1));
+        Assert.Equal(2, Animation.Value(C(), Prop.Scale, S(1.2)), 6);
+
+        foreach (var p in AnimationPresets.All) // every preset applies cleanly
+            Assert.True(s.ApplyAnimation(a.Id, p.Id, p.Phase, 0.6), p.Name);
+    }
+}
