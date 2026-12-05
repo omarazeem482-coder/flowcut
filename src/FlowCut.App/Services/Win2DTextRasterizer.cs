@@ -25,7 +25,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
     {
         double progress = t.Animator == TextAnimator.None ? 1 : Math.Clamp(localTime / (double)Math.Max(1, t.AnimatorDuration), 0, 1);
         // Static text is rendered once and reused until something changes.
-        string key = $"{t.Text}|{t.Font}|{t.Size}|{t.Color}|{t.Bold}|{t.Italic}|{t.Align}|{t.OutlineWidth}|{t.OutlineColor}|{t.Shadow}|{t.Background}|{t.Animator}|{(progress >= 1 ? 1 : Math.Round(progress, 3))}|{width}x{height}|{scale:0.###}";
+        string key = $"{t.Text}|{t.Font}|{t.Size}|{t.Color}|{t.Bold}|{t.Italic}|{t.Align}|{t.OutlineWidth}|{t.OutlineColor}|{t.Shadow}|{t.Background}|{t.Animator}|{t.HighlightStart}:{t.HighlightLength}:{t.HighlightColor}|{(progress >= 1 ? 1 : Math.Round(progress, 3))}|{width}x{height}|{scale:0.###}";
         lock (_gate)
         {
             if (key == _lastKey && _last != null) return _last;
@@ -100,6 +100,9 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             {
                 bool revealing = t.Animator != TextAnimator.None && progress < 1;
                 if (revealing) ApplyRevealColors(full, t, fill, progress);
+                int len = full.LineMetrics.Sum(l => l.CharacterCount);
+                if (t.HighlightLength > 0 && t.HighlightStart >= 0 && t.HighlightStart < len)
+                    full.SetColor(t.HighlightStart, Math.Min(t.HighlightLength, len - t.HighlightStart), ParseColor(t.HighlightColor));
                 // Outline and shadow are drawn from the whole text's outline, so they wait until the reveal finishes.
                 var style = revealing ? new TextLayer { Shadow = false, OutlineWidth = 0, Size = t.Size } : t;
                 DrawLayout(ds, full, style, scale, new Vector2(ox, oy), fill, 1);

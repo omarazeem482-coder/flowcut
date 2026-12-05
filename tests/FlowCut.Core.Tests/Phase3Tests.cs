@@ -184,7 +184,7 @@ public class Phase3Tests
     {
         var s = Session(Video(10));
         s.AddToTimeline(s.Project.Media[0].Id);
-        int n = s.AddCaptions(new[] { ("One", S(0), S(1.2)), ("Two", S(1.0), S(2)), ("Three", S(3), S(4)) }, c => c.Y = 400);
+        int n = s.AddCaptions(new[] { ("One", S(0), S(1.2)), ("Two", S(1.0), S(2)), ("Three", S(3), S(4)) }, (c, _) => c.Y = 400);
         Assert.Equal(3, n);
         var track = s.Sequence.Tracks.Single(t => t.Clips.Any(c => c.Kind == ClipKind.Text));
         Assert.Equal(3, track.Clips.Count);
@@ -204,6 +204,37 @@ public class Phase3Tests
         s.Undo();
         Assert.Equal(2, s.SplitAtTimes(new[] { S(1), S(5) }, c.Id));
         Assert.Equal(3, s.Sequence.MainTrack!.Clips.Count);
+    }
+}
+
+public class CaptionUpgradeTests
+{
+    [Fact]
+    public void Srt_RoundTripsAndStripsTags()
+    {
+        var srt = "1\r\n00:00:01,500 --> 00:00:03,000\r\n<i>Hello</i> there\r\nsecond line\r\n\r\n2\n00:01:02.25 --> 00:01:04.000\nBye\n";
+        var caps = Captions.ParseSrt(srt);
+        Assert.Equal(2, caps.Count);
+        Assert.Equal("Hello there\nsecond line", caps[0].Text);
+        Assert.Equal(1.5, caps[0].Start);
+        Assert.Equal(62.25, caps[1].Start, 3);
+        var again = Captions.ParseSrt(Captions.ToSrt(caps));
+        Assert.Equal(caps[1].End, again[1].End, 3);
+    }
+
+    [Fact]
+    public void Karaoke_HighlightsEachWordInItsLine()
+    {
+        var words = new List<Word> { new("Hello", 0, 0.4), new("um", 0.45, 0.6), new("big", 0.7, 0.9), new("world.", 1.0, 1.5), new("Next", 3, 3.4) };
+        var k = Captions.Karaoke(words);
+        Assert.Equal(4, k.Count);
+        Assert.Equal("Hello big world.", k[0].Text);
+        Assert.Equal((0, 5), (k[0].HiStart, k[0].HiLength));
+        Assert.Equal((6, 3), (k[1].HiStart, k[1].HiLength));
+        Assert.Equal((10, 6), (k[2].HiStart, k[2].HiLength));
+        Assert.Equal(0.7, k[0].End); // stays lit until the next word starts
+        Assert.Equal(1.5, k[2].End);
+        Assert.Equal("Next", k[3].Text);
     }
 }
 

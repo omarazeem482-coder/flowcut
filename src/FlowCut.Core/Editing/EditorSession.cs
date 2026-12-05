@@ -522,7 +522,7 @@ public sealed class EditorSession
     // ------------------------------------------------------------------ batch tools (Phase 3)
 
     /// <summary>Adds caption text clips on one new track as a single undo step.</summary>
-    public int AddCaptions(IReadOnlyList<(string Text, long Start, long End)> caps, Action<Clip> style)
+    public int AddCaptions(IReadOnlyList<(string Text, long Start, long End)> caps, Action<Clip, int> style)
     {
         if (caps.Count == 0) return 0;
         int n = 0;
@@ -530,13 +530,13 @@ public sealed class EditorSession
         {
             long lo = caps.Min(c => c.Start), hi = caps.Max(c => c.End);
             var track = ed.FindOrCreateFreeTrack(TrackKind.Video, Math.Max(0, lo), hi, skipMain: true);
-            foreach (var (text, s0, e0) in caps.OrderBy(c => c.Start))
+            foreach (var (idx, (text, s0, e0)) in caps.Select((c, i) => (i, c)).OrderBy(x => x.c.Start))
             {
                 long s = seq.Rate.Snap(Math.Max(0, s0)), e = seq.Rate.Snap(e0);
                 if (track.Clips.LastOrDefault() is { } prev && prev.End > s) s = prev.End;
                 if (e - s < seq.Rate.FrameDuration) continue;
                 var c = new Clip { Kind = ClipKind.Text, Start = s, Duration = e - s, Name = text.Length > 24 ? text[..24] + "…" : text, Text = new TextLayer { Text = text } };
-                style(c);
+                style(c, idx);
                 if (ed.Insert(track, c, ripple: false)) n++;
             }
             return n > 0;

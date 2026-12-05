@@ -45,6 +45,7 @@ public sealed class AppSettings
     public string? LastFolder { get; set; }
     public string? FfmpegDir { get; set; }
     public string? WhisperModel { get; set; }
+    public string? DownloadQuality { get; set; }
     public List<string> RecentProjects { get; set; } = new();
 
     public static AppSettings Load()

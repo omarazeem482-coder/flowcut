@@ -105,14 +105,18 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
+                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                     <SelectorBar x:Name="LeftTabs" SelectionChanged="LeftTabs_SelectionChanged">
                         <SelectorBarItem Text="Media" Tag="media" IsSelected="True" />
                         <SelectorBarItem Text="Text" Tag="text" />
                         <SelectorBarItem Text="Effects" Tag="effects" />
                         <SelectorBarItem Text="Transitions" Tag="transitions" />
                         <SelectorBarItem Text="Elements" Tag="elements" />
-                        <SelectorBarItem Text="Get" Tag="get" ToolTipService.ToolTip="Download videos, captions and AI tools" />
+                        <SelectorBarItem Text="Download" Tag="download" ToolTipService.ToolTip="Download videos and music from a link" />
+                        <SelectorBarItem Text="Captions" Tag="captions" ToolTipService.ToolTip="Auto captions from speech" />
+                        <SelectorBarItem Text="AI tools" Tag="get" ToolTipService.ToolTip="Background removal, smart cuts, audio clean-up, tracking" />
                     </SelectorBar>
+                    </ScrollViewer>
                     <Grid x:Name="MediaHeader" Grid.Row="1">
                         <TextBlock x:Name="MediaCount" Text="Your media" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
                         <Button HorizontalAlignment="Right" Click="Import_Click" ToolTipService.ToolTip="Import media (Ctrl+I)">

@@ -39,8 +39,6 @@ public sealed partial class MainWindow
     private void BuildGetLibrary(StackPanel p)
     {
         p.Children.Add(ToolStrip());
-        BuildDownloader(p);
-        BuildCaptionTools(p);
         BuildSmartCuts(p);
         BuildAudioTools(p);
         BuildMotionTools(p);
@@ -134,93 +132,190 @@ public sealed partial class MainWindow
 
     // ---------------------------------------------------------------- downloader
 
-    private void BuildDownloader(StackPanel p)
+    private TextBox? _urlBox;
+
+    private void BuildDownloader(StackPanel p, bool standalone = false)
     {
-        var body = Body(Group(p, "Download from a link", "Video up to 4K, or audio as MP3/M4A. Goes straight into your media bin.", open: true));
+        StackPanel body;
+        if (standalone)
+        {
+            body = p;
+            p.Children.Add(Ui.Header("Download from a link"));
+            p.Children.Add(Note("Paste one link, or several (one per line). Video up to 4K or audio as MP3/M4A — straight into your media bin."));
+        }
+        else body = Body(Group(p, "Download from a link", "Video up to 4K, or audio as MP3/M4A. Goes straight into your media bin.", open: true));
         body.Children.Add(new InfoBar
         {
             IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Your responsibility",
             Message = VideoDownloader.RightsNotice,
         });
-        var url = new TextBox { PlaceholderText = "Paste a link", Text = _remoteUrl ?? "" };
+        var url = _urlBox = new TextBox { PlaceholderText = "Paste a link (or several, one per line)", Text = _remoteUrl ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 34, MaxHeight = 120 };
         body.Children.Add(url);
         var info = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
-        var quality = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
-        var consent = new CheckBox { Content = "I own this content or have permission to use it", Visibility = Visibility.Collapsed };
-        var get = new Button { Content = "Download", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false, Visibility = Visibility.Collapsed };
+        var opts = new List<DownloadOption> { new(DownloadKind.Video) };
+        opts.AddRange(new[] { 2160, 1440, 1080, 720, 480 }.Select(h => new DownloadOption(DownloadKind.Video, h)));
+        opts.Add(new DownloadOption(DownloadKind.AudioMp3));
+        opts.Add(new DownloadOption(DownloadKind.AudioM4a));
+        var quality = Ui.Combo(opts.Select(o => (o.Label, o.Label)), _settings.DownloadQuality ?? "Video 1080p");
+        quality.SelectionChanged += (_, _) => { _settings.DownloadQuality = Ui.Selected<string>(quality); _settings.Save(); };
+        body.Children.Add(Ui.Row("Quality", quality));
+
+        var part = new CheckBox { Content = "Only part of the video" };
+        var from = new TextBox { PlaceholderText = "from 0:30", Width = 100 };
+        var to = new TextBox { PlaceholderText = "to 1:15", Width = 100 };
+        var partRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Visibility = Visibility.Collapsed };
+        partRow.Children.Add(from); partRow.Children.Add(to);
+        part.Checked += (_, _) => partRow.Visibility = Visibility.Visible;
+        part.Unchecked += (_, _) => partRow.Visibility = Visibility.Collapsed;
+        var playlist = new CheckBox { Content = "Whole playlist (if the link is one)" };
+        var subs = new CheckBox { Content = "Also get subtitles and add them as captions" };
+        var addToTimeline = new CheckBox { Content = "Put it on the timeline too", IsChecked = false };
+        body.Children.Add(part); body.Children.Add(partRow); body.Children.Add(playlist); body.Children.Add(subs); body.Children.Add(addToTimeline);
+
+        var consent = new CheckBox { Content = "I own this content or have permission to use it" };
+        var get = new Button { Content = "Download", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false };
         consent.Checked += (_, _) => get.IsEnabled = true;
         consent.Unchecked += (_, _) => get.IsEnabled = false;
 
-        void ShowOptions()
-        {
-            if (_remote == null) return;
-            var r = _remote;
-            info.Text = $"{r.Title}{(r.Uploader is { Length: > 0 } u ? " · " + u : "")}{(r.Duration > 0 ? " · " + TimeSpan.FromSeconds(r.Duration).ToString(r.Duration >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : "")}";
-            quality.Items.Clear();
-            var opts = new List<DownloadOption> { new(DownloadKind.Video) };
-            foreach (var h in new[] { 2160, 1440, 1080, 720, 480 })
-                if (r.Heights.Any(x => x >= h) && r.Heights.Max() > h || r.Heights.Contains(h)) opts.Add(new DownloadOption(DownloadKind.Video, h));
-            opts.Add(new DownloadOption(DownloadKind.AudioMp3));
-            opts.Add(new DownloadOption(DownloadKind.AudioM4a));
-            foreach (var o in opts.DistinctBy(o => o.Label)) quality.Items.Add(new ComboBoxItem { Content = o.Label, Tag = o });
-            quality.SelectedIndex = 0;
-            quality.Visibility = consent.Visibility = get.Visibility = Visibility.Visible;
-        }
+        List<string> Links() => url.Text.Split('\n', '\r', ' ').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
 
         var check = ToolButton("Check link", () => _ = RunJob("Reading link", async ct =>
         {
-            var u = url.Text.Trim();
-            if (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
+            var links = Links();
+            if (links.Count == 0 || !Uri.TryCreate(links[0], UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
                 return "That doesn't look like a web link. Copy the address from your browser and paste it here.";
-            JobProgress("Getting the downloader ready (first time only)…", null);
+            JobProgress("Getting the downloader ready…", null);
             await ToolLocator.EnsureYtDlpAsync(new Progress<double>(f => JobProgress("Getting the downloader ready…", f)), ct);
             JobProgress("Reading link…", null);
-            _remote = await Downloader.ProbeAsync(u, ct);
-            _remoteUrl = u;
-            ShowOptions();
+            var r = _remote = await Downloader.ProbeAsync(links[0], ct);
+            _remoteUrl = url.Text;
+            info.Text = $"{r.Title}{(r.Uploader is { Length: > 0 } u ? " · " + u : "")}{(r.Duration > 0 ? " · " + TimeSpan.FromSeconds(r.Duration).ToString(r.Duration >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : "")}" +
+                        (r.Heights.Count > 0 ? $" · up to {r.Heights[0]}p" : "");
             return null;
         }, needsFfmpeg: false));
         body.Children.Add(check);
         body.Children.Add(info);
-        body.Children.Add(quality);
         body.Children.Add(consent);
         body.Children.Add(get);
-        if (_remote != null && _remoteUrl == url.Text) ShowOptions();
 
         get.Click += (_, _) => _ = RunJob("Download", async ct =>
         {
-            if (quality.SelectedItem is not ComboBoxItem { Tag: DownloadOption opt } || _remoteUrl == null) return null;
-            var file = await Downloader.DownloadAsync(_remoteUrl, opt, DownloadsDir,
-                new Progress<DownloadProgress>(pr => JobProgress(pr.Stage == "Processing" ? "Finishing…" : $"Downloading {pr.Fraction:P0}  {pr.Speed}  ETA {pr.Eta}", pr.Stage == "Processing" ? null : pr.Fraction)), ct);
-            await _library.ImportAsync(new[] { file });
+            var links = Links();
+            var label = Ui.Selected<string>(quality);
+            var opt = opts.FirstOrDefault(o => o.Label == label) ?? opts[0];
+            double? f0 = null, f1 = null;
+            if (part.IsChecked == true)
+            {
+                f0 = ParseTime(from.Text); f1 = ParseTime(to.Text);
+                if (f0 == null && f1 == null) return "Type the part you want, like 0:30 and 1:15.";
+                if (f0 != null && f1 != null && f1 <= f0) return "The end time must be after the start time.";
+            }
+            var all = new List<string>();
+            var failed = new List<string>();
+            for (int i = 0; i < links.Count; i++)
+            {
+                string prefix = links.Count > 1 ? $"[{i + 1}/{links.Count}] " : "";
+                try
+                {
+                    var files = await Downloader.DownloadAllAsync(links[i], opt, DownloadsDir,
+                        new Progress<DownloadProgress>(pr => JobProgress(prefix + (pr.Stage == "Processing" ? "Finishing…" : $"Downloading {pr.Fraction:P0}  {pr.Speed}  ETA {pr.Eta}"), pr.Stage == "Processing" ? null : pr.Fraction)),
+                        ct, f0, f1, playlist.IsChecked == true, subs.IsChecked == true);
+                    all.AddRange(files);
+                }
+                catch (InvalidOperationException e) { failed.Add($"{links[i]}: {e.Message}"); }
+            }
+            var media = all.Where(x => !x.EndsWith(".srt", StringComparison.OrdinalIgnoreCase)).ToList();
+            var items = media.Count > 0 ? await _library.ImportAsync(media) : new();
+            if (addToTimeline.IsChecked == true) foreach (var it in items) _session.AddToTimeline(it.Asset.Id);
+            if (subs.IsChecked == true)
+                foreach (var srt in Directory.GetFiles(DownloadsDir, "*.srt").Where(x => File.GetLastWriteTime(x) > DateTime.Now.AddMinutes(-30)))
+                    AddSrtCaptions(await File.ReadAllTextAsync(srt, ct), 0);
             consent.IsChecked = false;
-            return $"Saved to {file}\nIt's in your media bin now.";
+            var msg = media.Count == 0 ? "Nothing was downloaded." : $"Downloaded {media.Count} file{(media.Count == 1 ? "" : "s")} to {DownloadsDir}. They're in your media bin.";
+            if (failed.Count > 0) msg += "\n\nThese didn't work:\n" + string.Join("\n", failed);
+            return msg;
         });
 
+        body.Children.Add(ToolButton("Open downloads folder", () => { Directory.CreateDirectory(DownloadsDir); System.Diagnostics.Process.Start("explorer.exe", DownloadsDir); }));
         body.Children.Add(ToolButton("Update downloader", () => _ = RunJob("Update downloader", async ct => await Downloader.UpdateAsync(ct), needsFfmpeg: false),
             "Sites change often. If a link stops working, update first."));
+    }
+
+    /// <summary>"90", "1:30" or "1:02:03" → seconds.</summary>
+    private static double? ParseTime(string s)
+    {
+        s = s.Trim();
+        if (s.Length == 0) return null;
+        double total = 0;
+        foreach (var part in s.Split(':'))
+        {
+            if (!double.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) return null;
+            total = total * 60 + v;
+        }
+        return total;
     }
 
     // ---------------------------------------------------------------- captions
 
     private ComboBox? _modelBox, _langBox;
 
-    private void BuildCaptionTools(StackPanel p)
+    private sealed record CaptionLook(string Id, string Name, string Font, string Color, double Size, double Outline, string? Box, bool Upper, string Mode);
+
+    private static readonly CaptionLook[] Looks =
     {
-        var body = Body(Group(p, "Auto captions", "Speech to text on your PC (whisper.cpp). Nothing is uploaded."));
+        new("clean", "Clean", "Montserrat", "#FFFFFF", 0.055, 0, null, false, "lines"),
+        new("bold", "Bold yellow", "Montserrat Black", "#FFE14D", 0.06, 6, null, false, "lines"),
+        new("boxed", "Boxed", "Poppins", "#FFFFFF", 0.05, 0, "#B0000000", false, "lines"),
+        new("karaoke", "Karaoke highlight", "Montserrat Black", "#FFFFFF", 0.062, 6, null, true, "karaoke"),
+        new("oneword", "One word at a time", "Anton", "#FFFFFF", 0.1, 6, null, true, "words"),
+        new("pop", "Word pop", "Bangers", "#FFFFFF", 0.085, 5, null, true, "pop"),
+        new("comic", "Comic", "Luckiest Guy", "#FFD23F", 0.07, 7, null, true, "lines"),
+        new("minimal", "Minimal lowercase", "Inter", "#FFFFFF", 0.045, 0, null, false, "lower"),
+        new("typewriter", "Typewriter", "Special Elite", "#FFFFFF", 0.05, 0, "#90000000", false, "type"),
+        new("neon", "Neon", "Righteous", "#8EF6FF", 0.06, 0, null, false, "lines"),
+    };
+
+    private void BuildCaptionTools(StackPanel p, bool standalone = false)
+    {
+        StackPanel body;
+        if (standalone)
+        {
+            body = p;
+            p.Children.Add(Ui.Header("Auto captions"));
+            p.Children.Add(Note("Select a clip with speech, pick a look, press Generate. Speech recognition runs on your PC — nothing is uploaded."));
+        }
+        else body = Body(Group(p, "Auto captions", "Speech to text on your PC (whisper.cpp). Nothing is uploaded."));
         _modelBox = Ui.Combo(ToolLocator.WhisperModels.Select(m => (m.File, $"{m.Name} · {m.SizeMb} MB")), _settings.WhisperModel ?? "ggml-base.bin");
         _modelBox.SelectionChanged += (_, _) => { _settings.WhisperModel = Ui.Selected<string>(_modelBox); _settings.Save(); };
-        _langBox = Ui.Combo(new[] { ("auto", "Detect language"), ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ar", "Arabic"), ("hi", "Hindi"), ("pt", "Portuguese"), ("ja", "Japanese") }, "auto");
-        body.Children.Add(Ui.Row("Model", _modelBox));
+        _langBox = Ui.Combo(new[] { ("auto", "Detect language"), ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("ar", "Arabic"), ("hi", "Hindi"), ("ur", "Urdu"), ("pt", "Portuguese"), ("it", "Italian"), ("tr", "Turkish"), ("ru", "Russian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese") }, "auto");
+        body.Children.Add(Ui.Row("Accuracy", _modelBox));
         body.Children.Add(Ui.Row("Language", _langBox));
-        var style = Ui.Combo(new[] { ("clean", "Clean white"), ("bold", "Bold yellow"), ("boxed", "Boxed"), ("pop", "Word pop") }, "clean");
-        body.Children.Add(Ui.Row("Style", style));
-        body.Children.Add(ToolButton("Generate captions for selected clip", () => _ = GenerateCaptions(Ui.Selected<string>(style) ?? "clean")));
-        body.Children.Add(ToolButton("Remove filler words (um, uh…)", () => _ = RemoveFillers()));
-        body.Children.Add(ToolButton("Save captions as .srt", () => _ = SaveSrt()));
-        body.Children.Add(Note("First use downloads the speech engine (~5 MB) and the model you pick. On ARM64 PCs, install whisper-cli yourself and put it on PATH."));
-    }
 
+        var look = Ui.Combo(Looks.Select(l => (l.Id, l.Name)), "karaoke");
+        body.Children.Add(Ui.Row("Look", look));
+        var fonts = new List<(string, string)> { ("", "Look's font") };
+        fonts.AddRange(Services.FontInstaller.BundledFamilies.Select(f => (f, f)));
+        var font = Ui.Combo(fonts, "");
+        body.Children.Add(Ui.Row("Font", font));
+        var pos = Ui.Combo(new[] { (0.33, "Bottom"), (0.0, "Middle"), (-0.3, "Top") }, 0.33);
+        body.Children.Add(Ui.Row("Position", pos));
+        var size = Ui.Slider(1, 0.6, 1.8, 0.05);
+        body.Children.Add(Ui.Row("Size", size));
+        var hi = Ui.Combo(new[] { ("#FFE14D", "Yellow"), ("#3DF07A", "Green"), ("#FF4D8D", "Pink"), ("#4DB8FF", "Blue"), ("#FF8A3D", "Orange") }, "#FFE14D");
+        body.Children.Add(Ui.Row("Highlight", hi));
+
+        body.Children.Add(new Button
+        {
+            Content = "Generate captions", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch,
+        }.Also(b => b.Click += (_, _) => _ = GenerateCaptions(Looks.First(l => l.Id == (Ui.Selected<string>(look) ?? "clean")),
+            Ui.Selected<string>(font) is { Length: > 0 } ff ? ff : null, Ui.Selected<double>(pos), size.Value, Ui.Selected<string>(hi) ?? "#FFE14D")));
+        body.Children.Add(ToolButton("Restyle existing captions with this look", () => RestyleCaptions(Looks.First(l => l.Id == (Ui.Selected<string>(look) ?? "clean")),
+            Ui.Selected<string>(font) is { Length: > 0 } ff ? ff : null, Ui.Selected<double>(pos), size.Value)));
+        body.Children.Add(ToolButton("Remove filler words (um, uh…)", () => _ = RemoveFillers()));
+        body.Children.Add(ToolButton("Import .srt subtitles as captions", () => _ = ImportSrt()));
+        body.Children.Add(ToolButton("Save captions as .srt", () => _ = SaveSrt()));
+        body.Children.Add(Note("First use downloads the speech model you pick (75–466 MB). Captions are normal text clips — edit words, fonts and animation in the Inspector."));
+    }
     private async Task<List<Word>?> TranscriptFor(Clip c, MediaAsset m, CancellationToken ct)
     {
         if (_transcripts.TryGetValue(c.Id, out var cached)) return cached;
@@ -234,7 +329,38 @@ public sealed partial class MainWindow
     /// <summary>Source seconds → timeline time for a constant-speed, forward clip.</summary>
     private static long ToTimeline(Clip c, double sourceSeconds) => c.Start + (long)((Flicks.FromSeconds(sourceSeconds) - c.SourceIn) / Math.Max(0.01, c.Speed));
 
-    private Task GenerateCaptions(string style)
+    private const string CaptionTrackTag = "caption";
+
+    private void StyleCaption(Clip k, CaptionLook look, string? font, double pos, double size)
+    {
+        double h = _session.Sequence.Height;
+        var t = k.Text!;
+        t.Font = font ?? look.Font;
+        t.Bold = false;
+        t.Size = Math.Round(h * look.Size * size);
+        t.Color = look.Color;
+        t.OutlineWidth = look.Outline;
+        t.OutlineColor = "#000000";
+        t.Shadow = look.Box == null;
+        t.Background = look.Box;
+        if (look.Upper) t.Text = t.Text.ToUpperInvariant();
+        if (look.Mode == "lower") t.Text = t.Text.ToLowerInvariant().TrimEnd('.');
+        k.Y = Math.Round(h * pos);
+        k.Name = "Caption: " + (t.Text.Length > 20 ? t.Text[..20] + "…" : t.Text);
+        if (look.Id == "neon")
+        {
+            var glow = Effect.Create(EffectType.Glow); glow.Params["threshold"] = 0.2; glow.Params["radius"] = 18; glow.Params["intensity"] = 1.8;
+            k.Effects.Add(glow);
+        }
+        if (look.Mode is "pop" or "words")
+        {
+            Animation.SetKey(k, Prop.Scale, 0, look.Mode == "pop" ? 0.5 : 0.85, 0).Easing = EasingKind.Overshoot;
+            Animation.SetKey(k, Prop.Scale, Flicks.FromSeconds(0.12), 1, 0);
+        }
+        if (look.Mode == "type") { t.Animator = TextAnimator.Typewriter; t.AnimatorDuration = Math.Min(k.Duration * 2 / 3, Flicks.FromSeconds(0.04 * t.Text.Length)); }
+    }
+
+    private Task GenerateCaptions(CaptionLook look, string? font, double pos, double size, string highlight)
     {
         if (SelectedMedia("Select a clip with speech on the timeline first.", audio: true) is not (Track _, Clip c, MediaAsset m)) return Task.CompletedTask;
         if (c.Reverse || c.Keyframes.ContainsKey(Prop.Speed)) { ShowMessage("Auto captions", "Captions need a clip playing forward at a steady speed."); return Task.CompletedTask; }
@@ -242,28 +368,65 @@ public sealed partial class MainWindow
         {
             var words = await TranscriptFor(c, m, ct);
             if (words == null || words.Count == 0) return "No speech was found in this clip.";
-            var caps = Captions.Chunk(words, maxChars: style == "pop" ? 12 : 32)
-                .Select(x => (x.Text, ToTimeline(c, x.Start), ToTimeline(c, x.End + 0.15))).ToList();
-            double h = _session.Sequence.Height;
-            int n = _session.AddCaptions(caps, k =>
+            List<(string Text, long Start, long End)> caps;
+            List<(int Start, int Len)>? hl = null;
+            switch (look.Mode)
             {
-                var t = k.Text!;
-                t.Size = Math.Round(h * (style == "pop" ? 0.075 : 0.055));
-                t.Shadow = true;
-                k.Y = Math.Round(h * 0.33);
-                switch (style)
-                {
-                    case "bold": t.Color = "#FFE14D"; t.OutlineWidth = 6; t.OutlineColor = "#000000"; break;
-                    case "boxed": t.Background = "#B0000000"; t.Bold = false; t.Shadow = false; break;
-                    case "pop":
-                        t.OutlineWidth = 5; k.Y = Math.Round(h * 0.2);
-                        Animation.SetKey(k, Prop.Scale, 0, 0.6, 0).Easing = EasingKind.Overshoot;
-                        Animation.SetKey(k, Prop.Scale, Flicks.FromSeconds(0.15), 1, 0);
-                        break;
-                }
+                case "karaoke":
+                    var k = Captions.Karaoke(words, maxChars: 26);
+                    caps = k.Select(x => (x.Text, ToTimeline(c, x.Start), ToTimeline(c, x.End))).ToList();
+                    hl = k.Select(x => (x.HiStart, x.HiLength)).ToList();
+                    break;
+                case "words":
+                case "pop":
+                    var single = words.Where(w => !Captions.Fillers.Contains(w.Text.Trim('.', ',', '!', '?'))).ToList();
+                    caps = single.Select((w, i) => (w.Text.Trim(',', '.'), ToTimeline(c, w.Start), ToTimeline(c, Math.Max(w.End, i + 1 < single.Count ? Math.Min(single[i + 1].Start, w.End + 0.4) : w.End + 0.3)))).ToList();
+                    break;
+                default:
+                    caps = Captions.Chunk(words, maxChars: 32).Select(x => (x.Text, ToTimeline(c, x.Start), ToTimeline(c, x.End + 0.15))).ToList();
+                    break;
+            }
+            int n = _session.AddCaptions(caps, (clip, i) =>
+            {
+                StyleCaption(clip, look, font, pos, size);
+                if (hl != null) { clip.Text!.HighlightStart = hl[i].Start; clip.Text.HighlightLength = hl[i].Len; clip.Text.HighlightColor = highlight; }
             });
             return n == 0 ? "No captions were added." : null;
         });
+    }
+
+    private void RestyleCaptions(CaptionLook look, string? font, double pos, double size)
+    {
+        var ids = _session.Sequence.Tracks.SelectMany(t => t.Clips).Where(c => c.Kind == ClipKind.Text && (c.Name ?? "").StartsWith("Caption")).Select(c => c.Id).ToList();
+        if (ids.Count == 0) { ShowMessage("Restyle captions", "There are no captions on the timeline yet."); return; }
+        _session.Execute("Restyle captions", (_, seq) =>
+        {
+            foreach (var id in ids)
+                if (seq.Find(id) is (Track, Clip c))
+                {
+                    int hs = c.Text!.HighlightStart, hl = c.Text.HighlightLength; var hc = c.Text.HighlightColor;
+                    c.Effects.Clear(); c.Keyframes.Remove(Prop.Scale); c.Text.Animator = TextAnimator.None;
+                    StyleCaption(c, look, font, pos, size);
+                    c.Text.HighlightStart = hs; c.Text.HighlightLength = hl; c.Text.HighlightColor = hc;
+                }
+            return true;
+        });
+    }
+
+    private void AddSrtCaptions(string srt, long offset)
+    {
+        var caps = Captions.ParseSrt(srt).Select(x => (x.Text, offset + Flicks.FromSeconds(x.Start), offset + Flicks.FromSeconds(x.End))).ToList();
+        _session.AddCaptions(caps, (k, _) => StyleCaption(k, Looks[0], null, 0.33, 1));
+    }
+
+    private async Task ImportSrt()
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".srt"); picker.FileTypeFilter.Add(".vtt");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        AddSrtCaptions(await File.ReadAllTextAsync(file.Path), 0);
     }
 
     private Task RemoveFillers()

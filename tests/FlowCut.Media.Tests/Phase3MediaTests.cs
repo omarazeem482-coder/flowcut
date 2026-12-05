@@ -37,6 +37,11 @@ public class Phase3MediaTests
         var mp3 = VideoDownloader.BuildArgs("u", new DownloadOption(DownloadKind.AudioMp3), "out", null);
         Assert.Contains("mp3", mp3);
         Assert.DoesNotContain("--ffmpeg-location", mp3);
+        var part = VideoDownloader.BuildArgs("u", new DownloadOption(DownloadKind.Video, 720), "out", null, 30, 75.5, playlist: true, subtitles: true);
+        Assert.Contains("*30-75.5", part);
+        Assert.Contains("--yes-playlist", part);
+        Assert.Contains("--write-subs", part);
+        Assert.Contains("*0-inf", VideoDownloader.BuildArgs("u", new DownloadOption(DownloadKind.Video), "o", null, 0, null));
     }
 
     [Fact]

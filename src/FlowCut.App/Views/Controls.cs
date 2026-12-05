@@ -137,3 +137,9 @@ internal static class Ui
         Value = value, Minimum = min, Maximum = max, StepFrequency = step, HorizontalAlignment = HorizontalAlignment.Stretch,
     };
 }
+
+public static class FluentExtensions
+{
+    /// <summary>Runs <paramref name="act"/> on <paramref name="x"/> and returns it (for building UI inline).</summary>
+    public static T Also<T>(this T x, Action<T> act) { act(x); return x; }
+}

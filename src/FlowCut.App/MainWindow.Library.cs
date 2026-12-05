@@ -32,6 +32,8 @@ public sealed partial class MainWindow
             case "effects": BuildEffectsLibrary(p); break;
             case "transitions": BuildTransitionsLibrary(p); break;
             case "elements": BuildElementsLibrary(p); break;
+            case "download": p.Children.Add(ToolStrip()); BuildDownloader(p, standalone: true); break;
+            case "captions": p.Children.Add(ToolStrip()); BuildCaptionTools(p, standalone: true); break;
             case "get": BuildGetLibrary(p); break;
         }
     }

@@ -338,6 +338,47 @@ public static class Captions
         words.Where(w => Fillers.Contains(w.Text.Trim().Trim('.', ',', '!', '?')))
              .Select(w => (Math.Max(0, w.Start - pad), w.End + pad)).ToList();
 
+    /// <summary>Reads an .srt (or WebVTT) subtitle file.</summary>
+    public static List<(string Text, double Start, double End)> ParseSrt(string srt)
+    {
+        var res = new List<(string, double, double)>();
+        var blocks = System.Text.RegularExpressions.Regex.Split(srt.Replace("\r", ""), @"\n\s*\n");
+        var rx = new System.Text.RegularExpressions.Regex(@"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})");
+        foreach (var b in blocks)
+        {
+            var lines = b.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+            int i = lines.FindIndex(l => rx.IsMatch(l));
+            if (i < 0) continue;
+            var m = rx.Match(lines[i]);
+            double T(int g) => int.Parse(m.Groups[g].Value) * 3600 + int.Parse(m.Groups[g + 1].Value) * 60 + int.Parse(m.Groups[g + 2].Value) + int.Parse(m.Groups[g + 3].Value.PadRight(3, '0')) / 1000.0;
+            var text = string.Join("\n", lines.Skip(i + 1));
+            text = System.Text.RegularExpressions.Regex.Replace(text, "<[^>]+>", ""); // <i>, <b>, <font>
+            if (text.Length > 0) res.Add((text, T(1), T(5)));
+        }
+        return res;
+    }
+
+    /// <summary>For karaoke captions: one entry per word with the character range of that word inside the caption.</summary>
+    public static List<(string Text, double Start, double End, int HiStart, int HiLength)> Karaoke(IReadOnlyList<Word> words, int maxChars = 32, double maxSeconds = 3.0)
+    {
+        var res = new List<(string, double, double, int, int)>();
+        var kept = words.Where(w => w.Text.Trim().Length > 0 && !Fillers.Contains(w.Text.Trim().Trim('.', ',', '!', '?'))).ToList();
+        int wi = 0;
+        foreach (var (text, s, e) in Chunk(kept, maxChars, maxSeconds, dropFillers: false))
+        {
+            int pos = 0;
+            var parts = text.Split(' ');
+            for (int k = 0; k < parts.Length && wi < kept.Count; k++, wi++)
+            {
+                double ws = k == 0 ? s : kept[wi].Start;
+                double we = k + 1 < parts.Length && wi + 1 < kept.Count ? kept[wi + 1].Start : e;
+                res.Add((text, ws, Math.Max(we, ws + 0.05), pos, parts[k].Length));
+                pos += parts[k].Length + 1;
+            }
+        }
+        return res;
+    }
+
     /// <summary>Formats captions as an .srt file.</summary>
     public static string ToSrt(IEnumerable<(string Text, double Start, double End)> caps)
     {

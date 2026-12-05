@@ -21,6 +21,7 @@ public static partial class ToolLocator
 
     public static string? Find(string name)
     {
+        // A copy updated by the user (yt-dlp -U writes next to itself) wins over the bundled one.
         var dirs = new List<string?> { ToolsDir, Path.Combine(ToolsDir, name), Path.Combine(AppContext.BaseDirectory, "tools"), AppContext.BaseDirectory };
         dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
         foreach (var d in dirs)
@@ -158,10 +159,18 @@ public sealed partial class VideoDownloader
     }
 
     /// <summary>yt-dlp arguments for an option. Video is merged to MP4 (H.264/AAC preferred so it edits smoothly).</summary>
-    public static List<string> BuildArgs(string url, DownloadOption opt, string outDir, string? ffmpegDir)
+    public static List<string> BuildArgs(string url, DownloadOption opt, string outDir, string? ffmpegDir, double? from = null, double? to = null, bool playlist = false, bool subtitles = false)
     {
-        var a = new List<string> { "--no-playlist", "--newline", "--no-warnings", "--restrict-filenames", "-P", outDir, "-o", "%(title).80s [%(id)s].%(ext)s", "--print", "after_move:filepath" };
+        var a = new List<string> { playlist ? "--yes-playlist" : "--no-playlist", "--newline", "--no-warnings", "--restrict-filenames", "-P", outDir,
+            "-o", playlist ? "%(playlist_title).40s/%(playlist_index)03d %(title).70s [%(id)s].%(ext)s" : "%(title).80s [%(id)s].%(ext)s", "--print", "after_move:filepath" };
         if (ffmpegDir != null) { a.Add("--ffmpeg-location"); a.Add(ffmpegDir); }
+        if (from != null || to != null)
+        {
+            // Just a part of the video; cutting at exact times needs a re-encode at the cut points.
+            string F(double? v) => v == null ? "inf" : v.Value.ToString("0.###", CultureInfo.InvariantCulture);
+            a.AddRange(new[] { "--download-sections", $"*{(from == null ? "0" : F(from))}-{F(to)}", "--force-keyframes-at-cuts" });
+        }
+        if (subtitles && opt.Kind == DownloadKind.Video) a.AddRange(new[] { "--write-subs", "--sub-langs", "en.*,orig", "--convert-subs", "srt" });
         switch (opt.Kind)
         {
             case DownloadKind.AudioMp3: a.AddRange(new[] { "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0" }); break;
@@ -189,31 +198,37 @@ public sealed partial class VideoDownloader
     }
 
     /// <summary>Downloads and returns the final file path.</summary>
-    public async Task<string> DownloadAsync(string url, DownloadOption opt, string outDir, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    public async Task<string> DownloadAsync(string url, DownloadOption opt, string outDir, IProgress<DownloadProgress>? progress, CancellationToken ct) =>
+        (await DownloadAllAsync(url, opt, outDir, progress, ct)).Last();
+
+    /// <summary>Downloads (a part of) a video or a whole playlist; returns every file made.</summary>
+    public async Task<List<string>> DownloadAllAsync(string url, DownloadOption opt, string outDir, IProgress<DownloadProgress>? progress, CancellationToken ct,
+        double? from = null, double? to = null, bool playlist = false, bool subtitles = false)
     {
         var exe = await ToolLocator.EnsureYtDlpAsync(null, ct);
         Directory.CreateDirectory(outDir);
         var ff = FfmpegLocator.FfmpegPath is { } f ? Path.GetDirectoryName(f) : null;
-        var psi = ProcessRunner.Info(exe, BuildArgs(url, opt, outDir, ff));
+        var psi = ProcessRunner.Info(exe, BuildArgs(url, opt, outDir, ff, from, to, playlist, subtitles));
         psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
         using var p = Process.Start(psi)!;
         var err = new StringBuilder();
         var errTask = Task.Run(async () => { string? l; while ((l = await p.StandardError.ReadLineAsync()) != null) lock (err) err.AppendLine(l); });
-        string? final = null;
+        var files = new List<string>();
         using (ct.Register(() => ProcessRunner.TryKill(p)))
         {
             string? line;
             while ((line = await p.StandardOutput.ReadLineAsync()) != null)
             {
                 if (ParseProgress(line) is { } pr) progress?.Report(pr);
-                else if (!line.StartsWith('[') && line.Trim().Length > 0 && File.Exists(line.Trim())) final = line.Trim();
+                else if (!line.StartsWith('[') && line.Trim().Length > 0 && File.Exists(line.Trim())) files.Add(line.Trim());
             }
             await p.WaitForExitAsync(CancellationToken.None);
         }
         await errTask;
         ct.ThrowIfCancellationRequested();
-        if (p.ExitCode != 0 || final == null) throw new InvalidOperationException(FirstError(err.ToString()) ?? "Download failed.");
-        return final;
+        // A playlist can finish with some items failing; keep what worked.
+        if (files.Count == 0) throw new InvalidOperationException(FirstError(err.ToString()) ?? "Download failed.");
+        return files;
     }
 
     /// <summary>Updates yt-dlp to the latest release (sites change often).</summary>

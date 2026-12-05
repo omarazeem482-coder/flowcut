@@ -7,3 +7,5 @@ src/FlowCut.App/ffmpeg/*.exe
 TestResults/
 dist/
 .dotnet/
+src/FlowCut.App/tools/*.exe
+src/FlowCut.App/tools/*.dll

@@ -41,6 +41,8 @@
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Bundled fonts (OFL / Apache 2.0; licences in Fonts\licenses). Installed per user on first run. -->
     <None Include="Fonts\**" CopyToOutputDirectory="PreserveNewest" Link="Fonts\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Bundled yt-dlp and whisper.cpp: scripts\get-tools.ps1 fills this folder. -->
+    <None Include="tools\**" CopyToOutputDirectory="PreserveNewest" Link="tools\%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Bundled FFmpeg: run scripts\get-ffmpeg.ps1 once to fill this folder. -->
     <None Include="ffmpeg\*.exe" CopyToOutputDirectory="PreserveNewest" Link="ffmpeg\%(Filename)%(Extension)" />
   </ItemGroup>

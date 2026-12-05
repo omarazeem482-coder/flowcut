@@ -364,6 +364,10 @@ public sealed class TextLayer
     public TextAnimator Animator { get; set; } = TextAnimator.None;
     /// <summary>How long the animator takes to reveal the whole text.</summary>
     public long AnimatorDuration { get; set; } = Flicks.PerSecond;
+    /// <summary>Characters drawn in <see cref="HighlightColor"/> (karaoke captions). Length 0 = none.</summary>
+    public int HighlightStart { get; set; }
+    public int HighlightLength { get; set; }
+    public string HighlightColor { get; set; } = "#FFE14D";
     public TextLayer Clone() => (TextLayer)MemberwiseClone();
 }
 

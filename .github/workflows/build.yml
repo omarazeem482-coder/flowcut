@@ -36,6 +36,12 @@ jobs:
             ./scripts/get-ffmpeg.ps1
           }
 
+      - name: Get yt-dlp and whisper.cpp
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/get-tools.ps1 -Arch ${{ matrix.arch }}
+
       - name: Test engine
         if: matrix.arch == 'x64'
         shell: pwsh
