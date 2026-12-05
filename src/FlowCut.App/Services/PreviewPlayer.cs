@@ -39,7 +39,7 @@ public sealed class PreviewPlayer : IDisposable
     {
         _session = session;
         _ui = ui;
-        _renderer = new FrameRenderer(_reader, new CpuCompositor(), text);
+        _renderer = new FrameRenderer(_reader, Gpu, text);
         _snap = session.Snapshot();
         session.Changed += OnSessionChanged;
         _thread = new Thread(Worker) { IsBackground = true, Name = "FlowCut preview", Priority = ThreadPriority.AboveNormal };
@@ -47,6 +47,9 @@ public sealed class PreviewPlayer : IDisposable
     }
 
     /// <summary>Raised on the UI thread with a finished frame. Call <paramref name="release"/> after copying it.</summary>
+    /// <summary>Graphics-card compositor for the preview (falls back to CPU by itself).</summary>
+    public GpuCompositor Gpu { get; } = new();
+
     public event Action<BgraFrame, Action>? FrameReady;
     public event Action<bool>? PlayingChanged;
 

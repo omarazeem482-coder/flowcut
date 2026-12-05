@@ -85,23 +85,49 @@ public sealed class CpuCompositor : ICompositor
             }
             src = l.Kind == LayerKind.Solid ? SolidFrame(l.SolidArgb) : frameFor(l);
             if (src == null) continue;
-            var lay = l;
-            if (lay.ContentW <= 0)
-            {
-                // Legacy/simple layers: contain-fit the source, then offset/scale as fractions of the canvas.
-                double fit = Math.Min(ctx.SeqWidth / (double)src.Width, ctx.SeqHeight / (double)src.Height) * l.Scale;
-                lay = l with
-                {
-                    ContentW = src.Width, ContentH = src.Height,
-                    Transform = Affine.Translate((ctx.SeqWidth - src.Width * fit) / 2 + l.OffsetX * ctx.SeqWidth, (ctx.SeqHeight - src.Height * fit) / 2 + l.OffsetY * ctx.SeqHeight)
-                        .Then(Affine.ScaleBy(fit, fit)),
-                };
-            }
+            var lay = ResolveLayout(l, src, ctx);
             // How many source pixels make up one canvas (sequence) pixel: effect sizes are given in canvas pixels.
             double srcPerSeqPx = src.Width / (lay.ContentW * Math.Max(1e-6, lay.Transform.ScaleFactor));
             if (lay.Effects.Count > 0) src = EffectEngine.Apply(src.Copy(), lay.Effects, srcPerSeqPx, lay, ctx);
             DrawFrame(target, src, lay, k, ctx, srcPerSeqPx);
         }
+    }
+
+    /// <summary>Layers without a layout (legacy/simple) are contain-fitted, then offset/scaled as fractions of the canvas.</summary>
+    public static Layer ResolveLayout(Layer l, BgraFrame src, CompositeContext ctx)
+    {
+        if (l.ContentW > 0) return l;
+        double fit = Math.Min(ctx.SeqWidth / (double)src.Width, ctx.SeqHeight / (double)src.Height) * l.Scale;
+        return l with
+        {
+            ContentW = src.Width, ContentH = src.Height,
+            Transform = Affine.Translate((ctx.SeqWidth - src.Width * fit) / 2 + l.OffsetX * ctx.SeqWidth, (ctx.SeqHeight - src.Height * fit) / 2 + l.OffsetY * ctx.SeqHeight)
+                .Then(Affine.ScaleBy(fit, fit)),
+        };
+    }
+
+    /// <summary>Source pixel → target pixel for a layer drawn onto a target that is <paramref name="k"/>× the canvas.</summary>
+    public static Affine PixelTransform(Layer lay, BgraFrame s, double k) =>
+        Affine.ScaleBy(k, k).Then(lay.Transform).Then(Affine.ScaleBy(lay.ContentW / s.Width, lay.ContentH / s.Height));
+
+    /// <summary>Source pixels per canvas pixel (effect and feather sizes are in canvas pixels).</summary>
+    public static double SourcePerCanvasPixel(Layer lay, BgraFrame s) => s.Width / (lay.ContentW * Math.Max(1e-6, lay.Transform.ScaleFactor));
+
+    /// <summary>Multiplies the layer's masks into the source's alpha (same result as masking while drawing).</summary>
+    public static void BakeMasks(BgraFrame src, Layer lay, double srcPerSeqPx)
+    {
+        if (lay.Masks.Count == 0) return;
+        var masks = lay.Masks;
+        Parallel.For(0, src.Height, y =>
+        {
+            for (int x = 0; x < src.Width; x++)
+            {
+                float cov = MaskCoverage(masks, (x + 0.5) / src.Width, (y + 0.5) / src.Height, src.Width, src.Height, srcPerSeqPx);
+                int i = y * src.Stride + x * 4 + 3;
+                src.Data[i] = (byte)(src.Data[i] * cov + 0.5f);
+            }
+        });
+        src.IsOpaque = false;
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, BgraFrame> Solids = new();

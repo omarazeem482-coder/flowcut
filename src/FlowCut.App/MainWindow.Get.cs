@@ -503,7 +503,7 @@ public sealed partial class MainWindow
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 await BackgroundRemover.ProcessAsync(m, start, len, seg, refiner, outPath,
                     new Progress<double>(f => JobProgress($"Cutting out {f:P0}{(seg.UsingGpu ? "" : " (CPU — slower)")}" +
-                        (f > 0.02 ? $" · about {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (1 - f) / f):m\:ss} left" : ""), f)), ct);
+                        (f > 0.02 ? $" · about {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (1 - f) / f):m\\:ss} left" : ""), f)), ct);
             }
             var items = await _library.ImportAsync(new[] { outPath });
             if (items.FirstOrDefault() is not { } it) return "The cut-out file couldn't be imported.";

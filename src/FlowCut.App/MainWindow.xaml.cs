@@ -150,6 +150,8 @@ public sealed partial class MainWindow : Window
         _settings.ProMode = pro;
         ProModeSwitch.IsOn = pro;
         ProModeItem.IsChecked = pro;
+        GpuPreviewItem.IsChecked = _settings.GpuPreview;
+        _player.Gpu.Enabled = _settings.GpuPreview;
         Timeline.ProMode = pro;
         HistoryTab.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
         GraphTab.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
@@ -519,6 +521,13 @@ public sealed partial class MainWindow : Window
     }
 
     private void ProMode_Click(object sender, RoutedEventArgs e) => SetProMode(ProModeItem.IsChecked);
+    private void GpuPreview_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.GpuPreview = GpuPreviewItem.IsChecked;
+        _settings.Save();
+        _player.Gpu.Enabled = _settings.GpuPreview;
+        _player.RequestFrame();
+    }
     private void ProModeSwitch_Toggled(object sender, RoutedEventArgs e) => SetProMode(ProModeSwitch.IsOn);
     private void Theme_Click(object sender, RoutedEventArgs e) => ApplyTheme((string)((FrameworkElement)sender).Tag);
 

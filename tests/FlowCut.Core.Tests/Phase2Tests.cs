@@ -204,6 +204,33 @@ public class LayerRenderingTests
     }
 
     [Fact]
+    public void BakedMasks_MatchMaskingWhileDrawing()
+    {
+        // The GPU preview bakes masks into the layer first; the picture must match the CPU path.
+        var c = Generated(ClipKind.Shape);
+        c.Masks.Add(new Mask { Shape = MaskShape.Ellipse, X = 0.2, Y = 0.3, W = 0.5, H = 0.4, Feather = 3 });
+        c.Masks.Add(new Mask { Shape = MaskShape.Rectangle, X = 0.4, Y = 0.4, W = 0.2, H = 0.2, Invert = true });
+        var layer = FullLayer(c) with { Transform = Affine.Translate(20, 20).Then(Affine.Rotate(20)).Then(Affine.ScaleBy(0.8, 0.8)).Then(Affine.Translate(-20, -20)) };
+        var direct = Draw(new[] { layer }, _ => White(40, 40));
+        var src = White(40, 40);
+        CpuCompositor.BakeMasks(src, layer, CpuCompositor.SourcePerCanvasPixel(layer, src));
+        var baked = Draw(new[] { layer with { Masks = Array.Empty<Mask>() } }, _ => src);
+        int worst = 0; double sum = 0;
+        for (int i = 0; i < direct.Data.Length; i++) { int d = Math.Abs(direct.Data[i] - baked.Data[i]); worst = Math.Max(worst, d); sum += d; }
+        Assert.True(worst <= 40, $"worst {worst}");
+        Assert.True(sum / direct.Data.Length < 1.5, $"mean {sum / direct.Data.Length}");
+    }
+
+    [Fact]
+    public void PixelTransform_MapsCorners()
+    {
+        var l = new Layer { ContentW = 100, ContentH = 50, Transform = Affine.Translate(10, 20) };
+        var m = CpuCompositor.PixelTransform(l, new BgraFrame(50, 25), 0.5);
+        Assert.Equal((5.0, 10.0), m.Apply(0, 0));
+        Assert.Equal((55.0, 35.0), m.Apply(50, 25));
+    }
+
+    [Fact]
     public void Transparent_Background_KeepsAlpha()
     {
         var c = Generated(ClipKind.Shape);
