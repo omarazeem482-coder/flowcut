@@ -474,7 +474,7 @@ public sealed partial class MainWindow
             }
             if (fx.Type == EffectType.CustomShader)
             {
-                var fxId = fx.Id;
+                var shaderFxId = fx.Id;
                 var code = new TextBox
                 {
                     Text = fx.Shader ?? Services.ShaderHost.Example, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 180, MaxHeight = 360,
@@ -491,7 +491,7 @@ public sealed partial class MainWindow
                     var src = code.Text;
                     var e = await Task.Run(() => Services.ShaderHost.Check(src));
                     err.Text = e ?? "";
-                    if (e == null) _session.UpdateEffect(id, fxId, "Edit shader", x => x.Shader = src);
+                    if (e == null) _session.UpdateEffect(id, shaderFxId, "Edit shader", x => x.Shader = src);
                 };
                 body.Children.Add(presets);
                 body.Children.Add(code);
