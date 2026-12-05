@@ -372,13 +372,13 @@ public sealed partial class TimelineView : UserControl
         // ---- markers
         foreach (var mk in seq.Markers)
         {
-            float mx = XOf(mk.Time);
-            if (mx < HeaderW || mx > W) continue;
-            var mc = C(FlowCut.Core.Rendering.FrameEvaluator.ParseColor(mk.Color));
-            using (var tri = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePolygon(ds, new[] { new Vector2(mx - 5, RulerH - 10), new Vector2(mx + 5, RulerH - 10), new Vector2(mx, RulerH - 2) }))
-                ds.FillGeometry(tri, mc);
-            ds.DrawLine(mx, RulerH, mx, H, Color.FromArgb(70, mc.R, mc.G, mc.B), 1);
-            if (mk.Label.Length > 0 && mk.Label != "Beat") ds.DrawText(mk.Label, mx + 6, 2, mc, small);
+            float markX = XOf(mk.Time);
+            if (markX < HeaderW || markX > W) continue;
+            var markCol = C(FlowCut.Core.Rendering.FrameEvaluator.ParseColor(mk.Color));
+            using (var tri = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePolygon(ds, new[] { new Vector2(markX - 5, RulerH - 10), new Vector2(markX + 5, RulerH - 10), new Vector2(markX, RulerH - 2) }))
+                ds.FillGeometry(tri, markCol);
+            ds.DrawLine(markX, RulerH, markX, H, Color.FromArgb(70, markCol.R, markCol.G, markCol.B), 1);
+            if (mk.Label.Length > 0 && mk.Label != "Beat") ds.DrawText(mk.Label, markX + 6, 2, markCol, small);
         }
 
         // ---- snap guide, blade hover, playhead
