@@ -106,6 +106,7 @@ public sealed partial class TimelineView : UserControl
         bar.Children.Add(new FontIcon { Glyph = "\uE71E", FontSize = 14, FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
         _zoom = new Slider { Minimum = 0, Maximum = 100, Value = ZoomToSlider(60), Width = 160, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
         _zoom.ValueChanged += (_, e) => { if (!_updatingBars) SetZoom(SliderToZoom(e.NewValue), null); };
+        ToolTipService.SetToolTip(_zoom, "Time scale — or Shift+scroll / Ctrl+scroll over the timeline");
         bar.Children.Add(_zoom);
         Btn("\uE9A6", "Zoom to fit (Shift+Z)", ZoomToFit);
         root.Children.Add(bar);
@@ -564,7 +565,7 @@ public sealed partial class TimelineView : UserControl
 
     // ------------------------------------------------------------------ pointer input
 
-    private enum DragMode { Scrub, Move, TrimL, TrimR, Slip, Slide, Roll }
+    private enum DragMode { Scrub, Move, TrimL, TrimR, Slip, Slide, Roll, Key }
 
     private sealed class Drag
     {
@@ -575,7 +576,41 @@ public sealed partial class TimelineView : UserControl
         public Guid GhostTrack;
         public long GhostStart;
         public bool Moved;
+        public long KeyTime; // keyframe drag: the key's current clip-local time
         public string Key = Guid.NewGuid().ToString("N");
+    }
+
+    /// <summary>The keyframe time (clip-local) under the pointer on the selected clip, if any.</summary>
+    private long? KeyAt(Row? row, Clip? clip, Point p)
+    {
+        if (_s == null || row == null || clip == null || _s.SelectedClipId != clip.Id) return null;
+        float ky = row.Y + 3 + (row.H - 6) - 6;
+        if (Math.Abs(p.Y - ky) > 7) return null;
+        foreach (var kt in EditorSession.KeyTimes(clip))
+            if (Math.Abs(XOf(clip.Start + kt) - p.X) <= 6) return kt;
+        return null;
+    }
+
+    private void ShowKeyMenu(Clip clip, long kt, Point p)
+    {
+        var s = _s!;
+        var menu = new MenuFlyout();
+        void Add(MenuFlyoutItemBase item) => menu.Items.Add(item);
+        var ease = new MenuFlyoutSubItem { Text = "Easing" };
+        foreach (var (k, name) in new[] { (EasingKind.Linear, "Linear"), (EasingKind.EaseIn, "Ease in"), (EasingKind.EaseOut, "Ease out"), (EasingKind.EaseInOut, "Ease in and out"),
+                                          (EasingKind.Hold, "Hold (jump)"), (EasingKind.Overshoot, "Overshoot"), (EasingKind.Bounce, "Bounce"), (EasingKind.Elastic, "Elastic") })
+        {
+            var i = new MenuFlyoutItem { Text = name };
+            i.Click += (_, _) => s.SetEasingAt(clip.Id, kt, k);
+            ease.Items.Add(i);
+        }
+        Add(ease);
+        var go = new MenuFlyoutItem { Text = "Move playhead here" }; go.Click += (_, _) => s.SetPlayhead(clip.Start + kt); Add(go);
+        var copy = new MenuFlyoutItem { Text = "Copy keyframes" }; copy.Click += (_, _) => s.CopyKeysAt(clip.Id, kt); Add(copy);
+        if (s.HasCopiedKeys) { var paste = new MenuFlyoutItem { Text = "Paste keyframes at playhead" }; paste.Click += (_, _) => s.PasteKeys(clip.Id); Add(paste); }
+        Add(new MenuFlyoutSeparator());
+        var del = new MenuFlyoutItem { Text = "Delete keyframes" }; del.Click += (_, _) => s.DeleteKeysAt(clip.Id, kt); Add(del);
+        menu.ShowAt(_canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = p });
     }
 
     private void OnPressed(object sender, PointerRoutedEventArgs e)
@@ -587,7 +622,8 @@ public sealed partial class TimelineView : UserControl
 
         if (pt.Properties.IsRightButtonPressed)
         {
-            if (clip != null) { _s.Select(clip.Id); ShowClipMenu(clip, p); }
+            if (KeyAt(row, clip, p) is long rk) ShowKeyMenu(clip!, rk, p);
+            else if (clip != null) { _s.Select(clip.Id); ShowClipMenu(clip, p); }
             else if (zone == Zone.Ruler) ShowMarkerMenu(p);
             return;
         }
@@ -623,6 +659,14 @@ public sealed partial class TimelineView : UserControl
         }
         if (clip == null) return;
 
+        // Grab a keyframe diamond on the selected clip and slide it in time.
+        if (Tool == TimelineTool.Select && KeyAt(row, clip, p) is long kt)
+        {
+            _drag = new Drag { Mode = DragMode.Key, ClipId = clip.Id, StartX = p.X, PressTime = t, KeyTime = kt };
+            _s.SetPlayhead(clip.Start + kt);
+            return;
+        }
+
         if (Tool == TimelineTool.Blade && zone == Zone.Body)
         {
             long cut = Snapping ? Snapper.Snap(t, new[] { _s.Playhead }, SnapThreshold) ?? t : t;
@@ -656,6 +700,19 @@ public sealed partial class TimelineView : UserControl
         long? snapped = null;
         switch (d.Mode)
         {
+            case DragMode.Key when _s.Sequence.Find(d.ClipId) is (Track, Clip kc):
+            {
+                long target = kc.Start + d.KeyTime + (t - d.PressTime);
+                if (Snapping) target = Snapper.Snap(target, pts, SnapThreshold) ?? target;
+                long lt = Math.Clamp(_s.Sequence.Rate.Snap(target - kc.Start), 0, kc.Duration);
+                if (lt != d.KeyTime && _s.MoveKeyTime(kc.Id, d.KeyTime, lt, "keydrag:" + d.Key))
+                {
+                    d.PressTime += lt - d.KeyTime;
+                    d.KeyTime = lt;
+                    _s.SetPlayhead(kc.Start + lt);
+                }
+                break;
+            }
             case DragMode.Scrub:
                 _s.SetPlayhead(_s.Sequence.Rate.Snap(t));
                 break;
@@ -718,21 +775,30 @@ public sealed partial class TimelineView : UserControl
         _canvas.Invalidate();
     }
 
+    /// <summary>
+    /// Mouse wheel: scroll through time. Shift+wheel or Ctrl+wheel (and trackpad pinch): change the time scale
+    /// around the mouse. Alt+wheel, or the wheel over the track headers: scroll the tracks up and down.
+    /// Sideways trackpad swipes scroll through time.
+    /// </summary>
     private void OnWheel(object sender, PointerRoutedEventArgs e)
     {
         var pt = e.GetCurrentPoint(_canvas);
         int delta = pt.Properties.MouseWheelDelta;
         var mods = e.KeyModifiers;
-        if (mods.HasFlag(Windows.System.VirtualKeyModifiers.Control))
-            SetZoom(_pps * (delta > 0 ? 1.2 : 1 / 1.2), pt.Position.X);
-        else if (mods.HasFlag(Windows.System.VirtualKeyModifiers.Shift) || pt.Properties.IsHorizontalMouseWheel)
+        bool zoom = mods.HasFlag(Windows.System.VirtualKeyModifiers.Shift) || mods.HasFlag(Windows.System.VirtualKeyModifiers.Control);
+        bool vertical = mods.HasFlag(Windows.System.VirtualKeyModifiers.Menu) || (pt.Position.X < HeaderW && !zoom);
+        if (zoom && !pt.Properties.IsHorizontalMouseWheel)
+            SetZoom(_pps * Math.Pow(1.0018, delta), Math.Max(HeaderW, pt.Position.X)); // smooth with trackpads, ~25% per notch
+        else if (vertical && !pt.Properties.IsHorizontalMouseWheel)
         {
-            _scrollSec = Math.Max(0, _scrollSec - delta / 120.0 * 60 / _pps);
+            _scrollY = Math.Clamp(_scrollY - delta / 2.0, 0, _vbar.Maximum);
             UpdateBars();
         }
         else
         {
-            _scrollY = Math.Clamp(_scrollY - delta / 2.0, 0, _vbar.Maximum);
+            // Wheel down / swipe right moves later in time; one notch ≈ 80 px.
+            double px = pt.Properties.IsHorizontalMouseWheel ? delta : -delta;
+            _scrollSec = Math.Max(0, _scrollSec + px / 120.0 * 80 / _pps);
             UpdateBars();
         }
         _canvas.Invalidate();

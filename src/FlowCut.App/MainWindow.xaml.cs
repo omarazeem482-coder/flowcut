@@ -500,6 +500,8 @@ public sealed partial class MainWindow : Window
             case "CloseGap": _session.CloseGapAtPlayhead(); break;
             case "AddMarker": _session.AddMarker(); break;
             case "RamPreview": _ = RamPreviewAsync(); break;
+            case "NextKeyframe": _session.JumpToKeyframe(1); break;
+            case "PrevKeyframe": _session.JumpToKeyframe(-1); break;
             case "NextMarker": _session.JumpToMarker(1); break;
             case "PrevMarker": _session.JumpToMarker(-1); break;
         }

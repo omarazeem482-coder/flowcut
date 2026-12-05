@@ -223,3 +223,39 @@ public class MarkerTests
         Assert.Single(s.Sequence.Markers);
     }
 }
+
+public class TimelineKeyframeTests
+{
+    [Fact]
+    public void Keys_MoveEaseCopyPasteDeleteAndJump()
+    {
+        var s = new EditorSession();
+        var a = s.AddGenerated(ClipKind.Shape, 0, null, S(4))!;
+        s.UpdateClip(a.Id, "keys", c =>
+        {
+            Animation.SetKey(c, Prop.X, 0, 0, 0); Animation.SetKey(c, Prop.X, S(2), 100, 0);
+            Animation.SetKey(c, Prop.Opacity, S(2), 0.5, 0);
+        });
+        Assert.Equal(new[] { 0L, S(2) }, EditorSession.KeyTimes(s.Sequence.Find(a.Id)!.Value.Clip).ToArray());
+        Assert.True(s.MoveKeyTime(a.Id, S(2), S(3), "drag"));
+        Assert.True(s.MoveKeyTime(a.Id, S(3), S(3.5), "drag"));      // one drag = one undo step
+        var c = s.Sequence.Find(a.Id)!.Value.Clip;
+        Assert.Equal(S(3.5), c.Keyframes[Prop.X][1].Time);
+        Assert.Equal(S(3.5), c.Keyframes[Prop.Opacity][0].Time);
+        Assert.True(s.SetEasingAt(a.Id, 0, EasingKind.Bounce));
+        Assert.Equal(EasingKind.Bounce, s.Sequence.Find(a.Id)!.Value.Clip.Keyframes[Prop.X][0].Easing);
+
+        Assert.Equal(2, s.CopyKeysAt(a.Id, S(3.5)));
+        s.SetPlayhead(S(1));
+        Assert.True(s.PasteKeys(a.Id));
+        Assert.Equal(100, Animation.Value(s.Sequence.Find(a.Id)!.Value.Clip, Prop.X, S(1)), 6);
+
+        s.Select(a.Id); s.SetPlayhead(S(0.5));
+        Assert.True(s.JumpToKeyframe(1)); Assert.Equal(S(1), s.Playhead);
+        Assert.True(s.JumpToKeyframe(1)); Assert.Equal(S(3.5), s.Playhead);
+        Assert.True(s.DeleteKeysAt(a.Id, S(3.5)));
+        Assert.False(s.Sequence.Find(a.Id)!.Value.Clip.Keyframes.ContainsKey(Prop.Opacity) && s.Sequence.Find(a.Id)!.Value.Clip.Keyframes[Prop.Opacity].Any(k => k.Time == S(3.5)));
+        s.Undo();
+        Assert.Contains(S(3.5), EditorSession.KeyTimes(s.Sequence.Find(a.Id)!.Value.Clip));
+    }
+}

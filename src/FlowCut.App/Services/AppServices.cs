@@ -153,7 +153,7 @@ public sealed class ShortcutService
         ["Save"] = "Ctrl+S", ["SaveAs"] = "Ctrl+Shift+S", ["Open"] = "Ctrl+O", ["New"] = "Ctrl+N",
         ["Import"] = "Ctrl+I", ["Export"] = "Ctrl+E", ["ToggleSnap"] = "Shift+S", ["ZoomIn"] = "Add", ["ZoomOut"] = "Subtract",
         ["ZoomFit"] = "Shift+Z", ["AddTransition"] = "Ctrl+T", ["CloseGap"] = "Ctrl+G",
-        ["RamPreview"] = "Ctrl+Enter", ["AddMarker"] = "M", ["NextMarker"] = "Shift+M", ["PrevMarker"] = "Ctrl+M",
+        ["RamPreview"] = "Ctrl+Enter", ["NextKeyframe"] = "Alt+Right", ["PrevKeyframe"] = "Alt+Left", ["AddMarker"] = "M", ["NextMarker"] = "Shift+M", ["PrevMarker"] = "Ctrl+M",
     };
 
     private readonly Dictionary<KeyChord, string> _map = new();

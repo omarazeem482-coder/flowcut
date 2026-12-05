@@ -581,6 +581,85 @@ public sealed class EditorSession
         return true;
     });
 
+    // ------------------------------------------------------------------ keyframes on the timeline
+
+    /// <summary>Clip-local times that hold at least one keyframe (any property), sorted.</summary>
+    public static List<long> KeyTimes(Clip c) =>
+        c.Keyframes.Values.SelectMany(k => k).Select(k => k.Time).Where(t => t >= 0 && t <= c.Duration).Distinct().OrderBy(t => t).ToList();
+
+    /// <summary>Moves every keyframe at <paramref name="from"/> to <paramref name="to"/> (clip-local), replacing any already there.</summary>
+    public bool MoveKeyTime(Guid clipId, long from, long to, string? mergeKey = null) => Execute("Move keyframes", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        to = Math.Clamp(seq.Rate.Snap(to), 0, c.Duration);
+        if (to == from) return false;
+        bool any = false;
+        foreach (var keys in c.Keyframes.Values)
+        {
+            var k = keys.FirstOrDefault(x => x.Time == from);
+            if (k == null) continue;
+            keys.RemoveAll(x => x.Time == to && x != k);
+            k.Time = to;
+            keys.Sort((a, b) => a.Time.CompareTo(b.Time));
+            any = true;
+        }
+        return any;
+    }, mergeKey);
+
+    public bool SetEasingAt(Guid clipId, long time, EasingKind easing) => Execute("Easing: " + easing, (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        bool any = false;
+        foreach (var k in c.Keyframes.Values.SelectMany(x => x).Where(x => x.Time == time)) { k.Easing = easing; any = true; }
+        return any;
+    });
+
+    public bool DeleteKeysAt(Guid clipId, long time) => Execute("Delete keyframes", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        int n = 0;
+        foreach (var keys in c.Keyframes.Values) n += keys.RemoveAll(k => k.Time == time);
+        foreach (var p in c.Keyframes.Where(kv => kv.Value.Count == 0).Select(kv => kv.Key).ToList()) c.Keyframes.Remove(p);
+        return n > 0;
+    });
+
+    private List<(string Prop, Keyframe Key)>? _keyClipboard;
+    public bool HasCopiedKeys => _keyClipboard is { Count: > 0 };
+
+    /// <summary>Copies the keyframes at one time (all properties) for pasting elsewhere.</summary>
+    public int CopyKeysAt(Guid clipId, long time)
+    {
+        if (Sequence.Find(clipId) is not (Track, Clip c)) return 0;
+        _keyClipboard = c.Keyframes.SelectMany(kv => kv.Value.Where(k => k.Time == time).Select(k => (kv.Key, k.Clone()))).ToList();
+        return _keyClipboard.Count;
+    }
+
+    /// <summary>Pastes copied keyframes at the playhead on the given clip (properties that don't exist there are skipped).</summary>
+    public bool PasteKeys(Guid clipId) => _keyClipboard is { Count: > 0 } clip && Execute("Paste keyframes", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        long lt = Math.Clamp(seq.Rate.Snap(Playhead - c.Start), 0, c.Duration);
+        foreach (var (prop, k) in clip)
+        {
+            if (prop.StartsWith("fx.") && !Animation.TryEffectParam(c, prop, out Effect _, out string _)) continue;
+            var nk = Animation.SetKey(c, prop, lt, k.Value, 0);
+            nk.Easing = k.Easing; nk.X1 = k.X1; nk.Y1 = k.Y1; nk.X2 = k.X2; nk.Y2 = k.Y2;
+        }
+        return true;
+    });
+
+    /// <summary>Moves the playhead to the selected clip's next (+1) or previous (−1) keyframe.</summary>
+    public bool JumpToKeyframe(int dir)
+    {
+        if (Selected is not (Track, Clip c)) return false;
+        long lt = Playhead - c.Start;
+        var times = KeyTimes(c);
+        long? t = dir > 0 ? times.Where(x => x > lt).Select(x => (long?)x).FirstOrDefault() : times.Where(x => x < lt).Select(x => (long?)x).LastOrDefault();
+        if (t == null) return false;
+        SetPlayhead(c.Start + t.Value);
+        return true;
+    }
+
     // ------------------------------------------------------------------ markers
 
     public Marker? AddMarker(long? at = null, string label = "", string color = "#FFC83D")
