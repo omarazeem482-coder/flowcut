@@ -14,18 +14,28 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"   # makes Invoke-WebRequest much faster
 
 $arm = $env:PROCESSOR_ARCHITECTURE -eq "ARM64"
-if (-not $Url) {
-    $Url = if ($arm) { "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip" }
-           else      { "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.zip" }
-}
+# Tried in order until one works (download sites move files now and then).
+$urls = if ($Url) { @($Url) }
+        elseif ($arm) { @("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip") }
+        else { @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.zip") }
 
 $dest = Join-Path $PSScriptRoot "..\src\FlowCut.App\ffmpeg" | Resolve-Path
 $tmp = Join-Path $env:TEMP ("flowcut-ffmpeg-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     $zip = Join-Path $tmp "ffmpeg.zip"
-    Write-Host "Downloading $Url ..."
-    Invoke-WebRequest -Uri $Url -OutFile $zip -UseBasicParsing
+    $ok = $false
+    foreach ($u in $urls) {
+        try {
+            Write-Host "Downloading $u ..."
+            Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing
+            $ok = $true; break
+        } catch { Write-Warning "Download failed: $($_.Exception.Message.Split([Environment]::NewLine)[0])" }
+    }
+    if (-not $ok) { throw "Couldn't download FFmpeg from any source. Put ffmpeg.exe and ffprobe.exe in $dest yourself." }
     Write-Host "Extracting ..."
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     foreach ($exe in "ffmpeg.exe", "ffprobe.exe") {
