@@ -2,7 +2,7 @@
 
 A native Windows 11 video editor: CapCut-simple by default, with a **Pro mode** for precision editing. It is built with C#/.NET 8, WinUI 3 and FFmpeg.
 
-This repository is **Phase 1**: project system, media import, multi-track timeline, real-time preview, cuts and trims, basic transitions and export with hardware encoder detection. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design, and [`docs/PHASE1.md`](docs/PHASE1.md) for what works, what comes next and the known limitations.
+All three phases are in: the editor (timeline, preview, cuts, transitions, export), motion graphics (keyframes, graph editor, text, shapes, 21 effects, colour, masks, speed ramps) and the **Get** tab (link downloader, on-device auto captions, silence / filler-word removal, beat cuts, auto-ducking, voice-over, tracking, auto reframe). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and the phase reports — [`PHASE1`](docs/PHASE1.md), [`PHASE2`](docs/PHASE2.md), [`PHASE3`](docs/PHASE3.md) — for what works and the known limitations.
 
 ## Requirements
 
@@ -51,6 +51,9 @@ On the first build, NuGet downloads the Windows App SDK, Win2D and NAudio. If Nu
 - **Trim:** drag a clip's edge. Hold **Shift** while dragging the right edge to ripple the later clips.
 - **Transitions:** right-click a clip, then choose **Add transition in**. Adjust its length, easing and direction in the Inspector.
 - **Pro mode** (toggle at the top right): slip (**Y**), slide (**U**) and roll (**N**) tools, track locks and the History panel. **Alt**+drag a cut also rolls it.
+- **Animate:** select a clip, click the stopwatch next to any property in the Inspector, move the playhead and change the value. The graph button opens the curve editor.
+- **Text, effects, transitions, elements:** tabs on the left. Click to add at the playhead (effects go on the selected clip).
+- **Get tab:** download from a link (only content you own or have permission to use), auto captions, remove silences or "um"s, cut to the beat, auto-duck music, record a voice-over, track motion, auto reframe for vertical video.
 - **Export:** **Ctrl+E**. Presets cover YouTube, TikTok/Reels/Shorts, Instagram and ProRes. FlowCut uses NVENC, AMF or Quick Sync automatically when your GPU supports them.
 
 | Keys | Action | Keys | Action |

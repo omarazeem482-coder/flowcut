@@ -227,6 +227,10 @@ time t ─► FrameEvaluator ─► [Layer, Layer, …] (bottom → top)
 
 ---
 
+### Status (all phases shipped)
+
+Phases 1–3 are implemented; the rows above describe the plan, and the phase reports list what was delivered and what is still open. Not yet done from the plan: the Direct3D 11 compositor and in-process decode, nested sequences, bezier masks, scopes, EQ/compressor, planar and camera tracking, AI background removal, MSIX packaging. Phase 3 analysis lives in `FlowCut.Core/Analysis` (beat detection, ducking, audio sync, point tracking, auto reframe, caption chunking, range cutting) and `FlowCut.Media/Tools.cs` (yt-dlp, whisper.cpp and FFmpeg analysis wrappers).
+
 ## 12. Deliberate Phase 1 choices
 
 * **FFmpeg runs as a process with pipes, not in-process through FFmpeg.AutoGen.** The pipe backend is simpler, crash-isolated (a bad file cannot take down the editor) and fully testable. It sits behind `IFrameSource`, so the in-process FFmpeg.AutoGen backend replaces it in Phase 2 without editing-code changes.
