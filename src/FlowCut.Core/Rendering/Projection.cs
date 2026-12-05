@@ -26,6 +26,28 @@ public readonly record struct Homography(double M00, double M01, double M02, dou
         return new(A / det, D / det, G / det, B / det, E / det, H / det, C / det, F / det, I / det);
     }
 
+    /// <summary>Maps the rectangle (0,0)–(w,h) onto a quad (corners clockwise from top-left).</summary>
+    public static Homography FromQuad(double w, double h, (double X, double Y) p0, (double X, double Y) p1, (double X, double Y) p2, (double X, double Y) p3)
+    {
+        // Unit square → quad (Heckbert), then scale the input by 1/w, 1/h.
+        double sx = p0.X - p1.X + p2.X - p3.X, sy = p0.Y - p1.Y + p2.Y - p3.Y;
+        double a, b, c, d, e, f, g, hh;
+        if (Math.Abs(sx) < 1e-12 && Math.Abs(sy) < 1e-12)
+        {
+            a = p1.X - p0.X; b = p2.X - p1.X; c = p0.X; d = p1.Y - p0.Y; e = p2.Y - p1.Y; f = p0.Y; g = 0; hh = 0;
+        }
+        else
+        {
+            double dx1 = p1.X - p2.X, dx2 = p3.X - p2.X, dy1 = p1.Y - p2.Y, dy2 = p3.Y - p2.Y;
+            double den = dx1 * dy2 - dx2 * dy1;
+            if (Math.Abs(den) < 1e-12) den = 1e-12;
+            g = (sx * dy2 - dx2 * sy) / den; hh = (dx1 * sy - sx * dy1) / den;
+            a = p1.X - p0.X + g * p1.X; b = p3.X - p0.X + hh * p3.X; c = p0.X;
+            d = p1.Y - p0.Y + g * p1.Y; e = p3.Y - p0.Y + hh * p3.Y; f = p0.Y;
+        }
+        return new Homography(a / w, b / h, c, d / w, e / h, f, g / w, hh / h, 1);
+    }
+
     /// <summary>Scales the output by k and the input by (sx, sy): S(k) · this · S(sx, sy).</summary>
     public Homography Scaled(double k, double sx, double sy) =>
         new(M00 * k * sx, M01 * k * sy, M02 * k, M10 * k * sx, M11 * k * sy, M12 * k, M20 * sx, M21 * sy, M22);

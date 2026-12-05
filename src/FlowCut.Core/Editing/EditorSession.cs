@@ -560,6 +560,27 @@ public sealed class EditorSession
         return true;
     }, "expr:" + clipId + prop);
 
+    /// <summary>Turns corner pin on (starting from where the layer's corners are now) or off.</summary>
+    public bool SetCornerPin(Guid clipId, bool on) => Execute(on ? "Corner pin" : "Corner pin off", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || c.CornerPin == on) return false;
+        if (on)
+        {
+            c.CornerPin = false;
+            var l = FrameEvaluator.ClipLayer(seq, c, Math.Clamp(Playhead, c.Start, c.End - 1), 0, Project.FindMedia);
+            if (l == null) return false;
+            var corners = new[] { (0.0, 0.0), (l.ContentW, 0.0), (l.ContentW, l.ContentH), (0.0, l.ContentH) };
+            for (int i = 0; i < 4; i++)
+            {
+                var (x, y) = l.Transform.Apply(corners[i].Item1, corners[i].Item2);
+                if (!Animation.IsAnimated(c, Prop.PinX(i))) Animation.SetBase(c, Prop.PinX(i), Math.Round(x, 1));
+                if (!Animation.IsAnimated(c, Prop.PinY(i))) Animation.SetBase(c, Prop.PinY(i), Math.Round(y, 1));
+            }
+        }
+        c.CornerPin = on;
+        return true;
+    });
+
     // ------------------------------------------------------------------ markers
 
     public Marker? AddMarker(long? at = null, string label = "", string color = "#FFC83D")

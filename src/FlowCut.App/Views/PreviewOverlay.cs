@@ -26,7 +26,8 @@ public sealed partial class PreviewOverlay : UserControl
     private Mode _mode;
     private Point _start;
     private double _x0, _y0, _scale0, _rot0;
-    private enum Mode { None, Move, Scale, Rotate, Pen, MaskPoint }
+    private enum Mode { None, Move, Scale, Rotate, Pen, MaskPoint, Pin }
+    private int _pinIndex;
 
     // Pen tool: click to add corners, click-drag for curves, click the first point (or double-click) to close.
     private Guid? _penClip;
@@ -157,6 +158,13 @@ public sealed partial class PreviewOverlay : UserControl
                 (float)area.X + 8, (float)area.Y + 8, Color.FromArgb(255, 255, 255, 255), new Microsoft.Graphics.Canvas.Text.CanvasTextFormat { FontSize = 13 });
             return;
         }
+        if (c.CornerPin)
+        {
+            var pins = Enumerable.Range(0, 4).Select(i => new Vector2((float)(area.X + Animation.Value(c, Prop.PinX(i), l.LocalTime) * k), (float)(area.Y + Animation.Value(c, Prop.PinY(i), l.LocalTime) * k))).ToArray();
+            using (var quad = CanvasGeometry.CreatePolygon(ds, pins)) ds.DrawGeometry(quad, Color.FromArgb(255, 61, 255, 160), 1.5f);
+            foreach (var pp in pins) { ds.FillCircle(pp, 6, Color.FromArgb(255, 61, 255, 160)); ds.DrawCircle(pp, 6, Color.FromArgb(255, 0, 0, 0), 1); }
+            return;
+        }
         var cs = Corners(l, area, k);
         using (var box = CanvasGeometry.CreatePolygon(ds, cs)) ds.DrawGeometry(box, accent, 1.5f);
         foreach (var p in cs) ds.FillRectangle(p.X - 4, p.Y - 4, 8, 8, accent);
@@ -212,6 +220,17 @@ public sealed partial class PreviewOverlay : UserControl
             e.Handled = true;
             return;
         }
+        // Corner pins
+        if (c.CornerPin)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                var pp = new Vector2((float)(area.X + Animation.Value(c, Prop.PinX(i), l.LocalTime) * k), (float)(area.Y + Animation.Value(c, Prop.PinY(i), l.LocalTime) * k));
+                if (Vector2.Distance(pp, v) < 10) { _mode = Mode.Pin; _pinIndex = i; _canvas.CapturePointer(e.Pointer); e.Handled = true; return; }
+            }
+            EmptyClick?.Invoke();
+            return;
+        }
         // Drag a point of a pen mask.
         foreach (var m in c.Masks.Where(m => m.Shape == MaskShape.Path))
             for (int i = 0; i < m.Points.Count; i++)
@@ -262,6 +281,11 @@ public sealed partial class PreviewOverlay : UserControl
         {
             var (fx, fy) = ToLayer(l, p, area, k);
             _s.UpdateMask(c.Id, mid, "Move mask point", m => { if (idx < m.Points.Count) { m.Points[idx].X = fx; m.Points[idx].Y = fy; } });
+            return;
+        }
+        if (_mode == Mode.Pin)
+        {
+            _s.SetProperties(c.Id, "Move pin", (Prop.PinX(_pinIndex), Math.Round((p.X - area.X) / k, 1)), (Prop.PinY(_pinIndex), Math.Round((p.Y - area.Y) / k, 1)));
             return;
         }
         if (_penClip != null) return;

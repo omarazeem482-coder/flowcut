@@ -274,6 +274,13 @@ public static class FrameEvaluator
             }
         }
 
+        if (c.CornerPin && kind != LayerKind.Adjustment)
+        {
+            (double, double) Pin(int i) => (Animation.Value(c, Prop.PinX(i), lt), Animation.Value(c, Prop.PinY(i), lt));
+            projection = Homography.FromQuad(cw, ch, Pin(0), Pin(1), Pin(2), Pin(3));
+            depth = 0;
+        }
+
         uint solid = 0xFF000000;
         if (kind == LayerKind.Solid) solid = ParseColor(c.SolidColor ?? "#000000");
 

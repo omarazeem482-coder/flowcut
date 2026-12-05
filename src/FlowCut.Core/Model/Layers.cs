@@ -26,6 +26,10 @@ public static class Prop
         // 3D layers and cameras
         Z = "z", RotationX = "rotationX", RotationY = "rotationY", Zoom = "zoom", Focus = "focus", Aperture = "aperture";
 
+    /// <summary>Corner pin: canvas pixel position of corner i (0 = top-left, 1 = top-right, 2 = bottom-right, 3 = bottom-left).</summary>
+    public static string PinX(int i) => $"pin.x{i}";
+    public static string PinY(int i) => $"pin.y{i}";
+
     /// <summary>Properties stored in <see cref="Clip.Values"/> (0 when unset; for zoom/focus 0 means automatic).</summary>
     public static readonly string[] Extra = { Z, RotationX, RotationY, Zoom, Focus, Aperture };
 
@@ -38,6 +42,7 @@ public static class Prop
         X => "Position X", Y => "Position Y", Scale => "Scale", Rotation => "Rotation", Opacity => "Opacity",
         AnchorX => "Anchor X", AnchorY => "Anchor Y", Volume => "Volume", Speed => "Speed",
         TrimStart => "Trim start", TrimEnd => "Trim end",
+        _ when prop.StartsWith("pin.") => $"Pin {(prop[5] - '0') switch { 0 => "top-left", 1 => "top-right", 2 => "bottom-right", _ => "bottom-left" }} {prop[4]}",
         Z => "Position Z", RotationX => "X rotation", RotationY => "Y rotation", Zoom => "Zoom", Focus => "Focus distance", Aperture => "Depth of field",
         _ when prop.StartsWith("fx.") => prop[(prop.LastIndexOf('.') + 1)..],
         _ => prop,
@@ -193,7 +198,7 @@ public static class Animation
             case Prop.TrimEnd: if (c.Shape != null) c.Shape.TrimEnd = Math.Clamp(v, 0, 1); return;
         }
         if (TryEffectParam(c, prop, out var fx, out var name)) fx.Params[name] = v;
-        else if (Prop.Extra.Contains(prop)) c.Values[prop] = v;
+        else if (Prop.Extra.Contains(prop) || prop.StartsWith("pin.")) c.Values[prop] = v;
     }
 
     public static bool TryEffectParam(Clip c, string prop, out Effect fx, out string param)

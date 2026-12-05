@@ -245,6 +245,17 @@ public sealed partial class MainWindow
                 else
                 {
                     p.Children.Add(Ui.Row("3D layer", Switch(clip.Is3D, on => _session.UpdateClip(id, "3D layer", c => c.Is3D = on))));
+                    p.Children.Add(Ui.Row("Corner pin", Switch(clip.CornerPin, on => _session.SetCornerPin(id, on))));
+                    if (clip.CornerPin)
+                    {
+                        string[] names = { "Top-left", "Top-right", "Bottom-right", "Bottom-left" };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            p.Children.Add(AnimRow(clip, Prop.PinX(i), names[i] + " X", 1, -20000, 20000, 1, 1));
+                            p.Children.Add(AnimRow(clip, Prop.PinY(i), names[i] + " Y", 1, -20000, 20000, 1, 1));
+                        }
+                        p.Children.Add(Note("Drag the corner dots on the preview onto a surface, then use AI tools › Motion › Planar track to follow it."));
+                    }
                     if (clip.Is3D)
                     {
                         p.Children.Add(AnimRow(clip, Prop.Z, "Position Z", 1, -20000, 20000, 1, 0));

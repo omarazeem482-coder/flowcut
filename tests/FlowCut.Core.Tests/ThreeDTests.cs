@@ -97,3 +97,40 @@ public class DropShadowTests
         Assert.Empty(FrameEvaluator.Evaluate(s.Sequence, _ => null, 0)[0].Effects); // not a pixel effect on the layer
     }
 }
+
+public class CornerPinTests
+{
+    [Fact]
+    public void FromQuad_MapsCornersExactly()
+    {
+        var h = Homography.FromQuad(100, 50, (10, 20), (200, 5), (220, 180), (0, 150));
+        void Near((double X, double Y) a, (double X, double Y) b) { Assert.Equal(b.X, a.X, 6); Assert.Equal(b.Y, a.Y, 6); }
+        Near(h.Apply(0, 0), (10, 20)); Near(h.Apply(100, 0), (200, 5)); Near(h.Apply(100, 50), (220, 180)); Near(h.Apply(0, 50), (0, 150));
+        var sq = Homography.FromQuad(10, 10, (0, 0), (20, 0), (20, 20), (0, 20)); // parallelogram case
+        Near(sq.Apply(5, 5), (10, 10));
+    }
+
+    [Fact]
+    public void CornerPin_StartsInPlace_ThenStretchesToThePins()
+    {
+        var s = new EditorSession();
+        s.SetCanvas(100, 100);
+        var box = s.AddGenerated(ClipKind.Shape, 0, c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 40; c.Shape.Height = 40; c.Shape.Fill = "#FFFFFF"; }, S(1))!;
+        var r = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor());
+        var before = r.Render(s.Snapshot(), 0, 100, 100);
+        Assert.True(s.SetCornerPin(box.Id, true));
+        var same = r.Render(s.Snapshot(), 0, 100, 100);
+        for (int i = 0; i < before.Data.Length; i++) Assert.InRange(same.Data[i] - before.Data[i], -3, 3);
+        // Pull the whole canvas-sized shape layer's pins into a small square at the top-left.
+        s.UpdateClip(box.Id, "pins", c =>
+        {
+            Animation.SetBase(c, Prop.PinX(0), 0); Animation.SetBase(c, Prop.PinY(0), 0);
+            Animation.SetBase(c, Prop.PinX(1), 50); Animation.SetBase(c, Prop.PinY(1), 0);
+            Animation.SetBase(c, Prop.PinX(2), 50); Animation.SetBase(c, Prop.PinY(2), 50);
+            Animation.SetBase(c, Prop.PinX(3), 0); Animation.SetBase(c, Prop.PinY(3), 50);
+        });
+        var f = r.Render(s.Snapshot(), 0, 100, 100);
+        Assert.Equal(255u, f.GetPixel(25, 25) & 0xFF); // the box (centre of the layer) lands in the middle of the pinned square
+        Assert.Equal(0u, f.GetPixel(50, 50) & 0xFF);
+    }
+}

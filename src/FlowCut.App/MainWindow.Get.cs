@@ -727,6 +727,8 @@ public sealed partial class MainWindow
         var body = Body(Group(p, "Motion", "Make text or stickers follow something, or reframe for vertical video."));
         body.Children.Add(Note("Place a text, sticker or shape over the thing to follow, move the playhead there, select it, then:"));
         body.Children.Add(ToolButton("Track: follow the spot under the selected layer", () => _ = TrackUnderLayer()));
+        body.Children.Add(ToolButton("Planar track: pin the selected layer onto a surface", () => _ = PlanarTrack(),
+            "Put a picture or video over a phone screen, sign or wall, turn on Corner pin and drag the corners onto the surface's corners, then press this."));
         var aspect = Ui.Combo(new[] { ("9:16", "Vertical 9:16"), ("1:1", "Square 1:1"), ("4:5", "Portrait 4:5") }, "9:16");
         body.Children.Add(Ui.Row("Format", aspect));
         body.Children.Add(ToolButton("Auto reframe the selected clip", () => _ = Reframe(Ui.Selected<string>(aspect) ?? "9:16"),
@@ -785,6 +787,63 @@ public sealed partial class MainWindow
                 return true;
             });
             return good < track.Count ? $"Tracked {good / fps:0.0} s, then lost the point. You can track again from there." : null;
+        });
+    }
+
+    /// <summary>Tracks the layer's four corner pins through the video below and keyframes them (corner-pin planar tracking).</summary>
+    private Task PlanarTrack()
+    {
+        if (_session.Selected is not (Track lt, Clip layer)) { ShowMessage("Planar track", "Select the layer to pin (a picture, video or text) first."); return Task.CompletedTask; }
+        long t0 = Math.Clamp(_session.Playhead, layer.Start, layer.End - 1);
+        var seq = _session.Sequence;
+        var video = seq.Tracks.Where(tr => tr.Kind == TrackKind.Video && tr != lt)
+            .SelectMany(tr => tr.Clips.Where(c => c.Kind == ClipKind.Media && c.Start <= t0 && t0 < c.End))
+            .FirstOrDefault(c => _session.Project.FindMedia(c.MediaId) is { HasVideo: true });
+        if (video == null) { ShowMessage("Planar track", "There's no video under the selected layer at the playhead."); return Task.CompletedTask; }
+        var m = _session.Project.FindMedia(video.MediaId)!;
+        if (video.Reverse || video.Keyframes.ContainsKey(Prop.Speed)) { ShowMessage("Planar track", "Tracking needs a video playing forward at a steady speed."); return Task.CompletedTask; }
+        if (!layer.CornerPin) _session.SetCornerPin(layer.Id, true);
+        var cl = _session.Sequence.Find(layer.Id)!.Value.Clip;
+        return RunJob("Planar tracking", async ct =>
+        {
+            const double fps = 15;
+            long t1 = Math.Min(cl.End, video.End);
+            double len = Math.Min(30, Sec(t1 - t0));
+            JobProgress("Reading frames…", null);
+            var frames = await MediaAnalyzer.SampleFramesAsync(m.Path, m.Width, m.Height, Sec(video.SourceTimeAt(t0)), len * video.Speed, fps / Math.Max(0.01, video.Speed), 640, 640, ct);
+            if (frames.Count < 2) return "The video is too short here to track.";
+            double sw = frames[0].Width, sh = frames[0].Height, W = seq.Width, H = seq.Height;
+            double pxToCanvas = Math.Min(W / m.Width, H / m.Height) * video.Scale * m.Width / sw;
+            double vx = W / 2 + Animation.Value(video, Prop.X, t0 - video.Start), vy = H / 2 + Animation.Value(video, Prop.Y, t0 - video.Start);
+            var tracks = new List<List<(double X, double Y, double Confidence)>>();
+            for (int i = 0; i < 4; i++)
+            {
+                double px = Animation.Value(cl, Prop.PinX(i), t0 - cl.Start), py = Animation.Value(cl, Prop.PinY(i), t0 - cl.Start);
+                double fx = sw / 2 + (px - vx) / pxToCanvas, fy = sh / 2 + (py - vy) / pxToCanvas;
+                if (fx < 12 || fy < 12 || fx > sw - 12 || fy > sh - 12) return "Every corner pin must sit on the video. Drag the pins onto the surface's corners first.";
+                JobProgress($"Following corner {i + 1} of 4…", i / 4.0);
+                tracks.Add(await Task.Run(() => PointTracker.Track(frames, fx, fy, patch: 10, search: 24), ct));
+            }
+            int good = tracks.Min(tr => tr.TakeWhile(p => p.Confidence > 0.5).Count());
+            if (good < 2) return "Couldn't follow the corners. Put each pin on a sharp corner with clear detail.";
+            _session.Execute("Planar track", (_, s) =>
+            {
+                if (s.Find(cl.Id) is not (Track, Clip c)) return false;
+                for (int i = 0; i < 4; i++) { c.Keyframes.Remove(Prop.PinX(i)); c.Keyframes.Remove(Prop.PinY(i)); }
+                for (int f = 0; f < good; f++)
+                {
+                    long lt2 = t0 - c.Start + (long)(Flicks.PerSecond * f / fps);
+                    if (lt2 > c.Duration) break;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var (x, y, _) = tracks[i][f];
+                        Animation.SetKey(c, Prop.PinX(i), lt2, Math.Round(vx + (x - sw / 2) * pxToCanvas, 1), 0).Easing = EasingKind.Linear;
+                        Animation.SetKey(c, Prop.PinY(i), lt2, Math.Round(vy + (y - sh / 2) * pxToCanvas, 1), 0).Easing = EasingKind.Linear;
+                    }
+                }
+                return true;
+            });
+            return good < tracks[0].Count ? $"Tracked {good / fps:0.0} s, then lost the surface." : null;
         });
     }
 

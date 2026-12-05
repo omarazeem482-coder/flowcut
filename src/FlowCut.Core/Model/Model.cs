@@ -122,6 +122,8 @@ public sealed class Clip
     public MatteMode Matte { get; set; }
     /// <summary>Place the layer in 3D space (Z position, X/Y rotation, seen through the camera).</summary>
     public bool Is3D { get; set; }
+    /// <summary>Stretch the layer's four corners to the pin points (screens, signs, walls — set by planar tracking).</summary>
+    public bool CornerPin { get; set; }
     /// <summary>Extra animatable values (3D position/rotation, camera zoom, focus, depth of field).</summary>
     public Dictionary<string, double> Values { get; set; } = new();
 
