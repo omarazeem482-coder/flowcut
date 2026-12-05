@@ -113,6 +113,8 @@ public sealed class Clip
     public double ParentRestScale { get; set; } = 1;
     /// <summary>For <see cref="ClipKind.Precomp"/>: the nested composition this clip shows.</summary>
     public Guid? CompId { get; set; }
+    /// <summary>Property → expression (e.g. "wiggle(2, 30)"), evaluated on top of the keyframed value.</summary>
+    public Dictionary<string, string> Expressions { get; set; } = new();
 
     [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;
@@ -136,6 +138,7 @@ public sealed class Clip
         c.Keyframes = Keyframes.ToDictionary(k => k.Key, k => k.Value.Select(f => f.Clone()).ToList());
         c.Effects = Effects.Select(e => e.Clone()).ToList();
         c.Masks = Masks.Select(m => m.Clone()).ToList();
+        c.Expressions = new Dictionary<string, string>(Expressions);
         c.Text = Text?.Clone();
         c.Shape = Shape?.Clone();
         c.Particles = Particles?.Clone();

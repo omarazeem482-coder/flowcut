@@ -93,12 +93,18 @@ public static class FrameEvaluator
     {
         var layers = new List<Layer>();
         int ti = 0;
-        foreach (var track in seq.VideoTracks)
+        var prevSeq = Expressions.CurrentSequence;
+        Expressions.CurrentSequence = seq; // for layer("Name") links in expressions
+        try
         {
-            int index = ti++;
-            if (track.Hidden) continue;
-            EvaluateTrack(seq, track, index, media, t, layers);
+            foreach (var track in seq.VideoTracks)
+            {
+                int index = ti++;
+                if (track.Hidden) continue;
+                EvaluateTrack(seq, track, index, media, t, layers);
+            }
         }
+        finally { Expressions.CurrentSequence = prevSeq; }
         return layers;
     }
 

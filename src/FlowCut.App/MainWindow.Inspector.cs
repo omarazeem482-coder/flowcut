@@ -57,10 +57,12 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(graph, "Open in the graph editor");
         graph.Click += (_, _) => { RightTabs.SelectedItem = GraphTab; Graph.Show(prop); };
 
+        var fx = ExpressionButton(c, prop);
+
         var g = new Grid { ColumnSpacing = 4, Margin = new Thickness(0, 2, 0, 2) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 3; i++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < 4; i++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var lab = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75, TextTrimming = TextTrimming.CharacterEllipsis };
         if (animated) lab.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 200, 61));
         g.Children.Add(lab);
@@ -68,8 +70,63 @@ public sealed partial class MainWindow
         Grid.SetColumn(watch, 2); g.Children.Add(watch);
         Grid.SetColumn(key, 3); g.Children.Add(key);
         Grid.SetColumn(graph, 4); g.Children.Add(graph);
+        if (fx != null) { Grid.SetColumn(fx, 5); g.Children.Add(fx); }
+        if (c.Expressions.ContainsKey(prop)) lab.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 96, 205, 255));
         _animRows.Add((ctl, prop, scale, watch));
         return g;
+    }
+
+    /// <summary>ƒx: expression editor with one-click behaviours (no code needed) and live error messages.</summary>
+    private Button? ExpressionButton(Clip c, string prop)
+    {
+        if (prop == Prop.Speed) return null;
+        var id = c.Id;
+        bool has = c.Expressions.TryGetValue(prop, out var current);
+        var btn = new Button { Content = new TextBlock { Text = "ƒx", FontSize = 12, FontStyle = Windows.UI.Text.FontStyle.Italic, FontWeight = has ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal }, Padding = new Thickness(6, 3, 6, 3), MinWidth = 0 };
+        ToolTipService.SetToolTip(btn, has ? "Expression: " + current : "Add an expression or behaviour (wiggle, loop, spin…)");
+        var panel = new StackPanel { Spacing = 8, Width = 330 };
+        panel.Children.Add(new TextBlock { Text = "Behaviours", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        var box = new TextBox { Text = current ?? "", PlaceholderText = "e.g. wiggle(2, 30)", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), AcceptsReturn = false };
+        var err = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 120, 100)) };
+        void Show() => err.Text = Expressions.Validate(box.Text) is { } e && box.Text.Trim().Length > 0 ? e : Expressions.ErrorFor(id, prop) ?? "";
+        var presets = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 108, ItemHeight = 34 };
+        bool angle = prop == Prop.Rotation, opac = prop == Prop.Opacity, sc = prop == Prop.Scale;
+        string amt = angle ? "15" : opac ? "0.3" : sc ? "0.1" : "40";
+        foreach (var (name, expr) in new[]
+        {
+            ("Wiggle", $"wiggle(3, {amt})"), ("Gentle drift", $"wiggle(0.5, {amt}, 2)"), ("Jitter", $"wiggle(12, {(angle ? "4" : opac ? "0.15" : sc ? "0.03" : "8")})"),
+            ("Loop", "loopOut(\"cycle\")"), ("Ping-pong", "loopOut(\"pingpong\")"), ("Keep going", "loopOut(\"continue\")"),
+            (angle ? "Spin" : "Drift", angle ? "value + time * 90" : opac ? "value" : sc ? "value + time * 0.05" : "value + time * 60"),
+            ("Pulse", sc ? "value * (1 + 0.08 * Math.sin(time * 6))" : opac ? "0.6 + 0.4 * Math.sin(time * 6)" : $"value + {amt} * Math.sin(time * 6)"),
+            ("Blink", opac ? "Math.floor(time * 4) % 2" : "value"),
+        })
+        {
+            if (expr == "value") continue;
+            var b = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4), Padding = new Thickness(4, 2, 4, 2), FontSize = 12 };
+            b.Click += (_, _) => { box.Text = expr; _session.SetExpression(id, prop, expr); Show(); };
+            presets.Children.Add(b);
+        }
+        panel.Children.Add(presets);
+        panel.Children.Add(new TextBlock { Text = "Expression", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        panel.Children.Add(box);
+        panel.Children.Add(err);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var apply = new Button { Content = "Apply", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        apply.Click += (_, _) => { if (Expressions.Validate(box.Text) == null || box.Text.Trim().Length == 0) _session.SetExpression(id, prop, box.Text); Show(); };
+        var remove = new Button { Content = "Remove" };
+        remove.Click += (_, _) => { box.Text = ""; _session.SetExpression(id, prop, null); err.Text = ""; };
+        row.Children.Add(apply); row.Children.Add(remove);
+        panel.Children.Add(row);
+        panel.Children.Add(new TextBlock
+        {
+            FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap,
+            Text = "Use value (the keyframed value), time (seconds), and functions like " + string.Join(", ", Expressions.FunctionNames.Take(6)) + ". Link to another layer by its name: layer(\"Logo\").x + 100",
+        });
+        box.TextChanged += (_, _) => Show();
+        box.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { if (Expressions.Validate(box.Text) == null) _session.SetExpression(id, prop, box.Text); Show(); } };
+        Show();
+        btn.Flyout = new Flyout { Content = panel };
+        return btn;
     }
 
     /// <summary>Called when the playhead moves: animated values change over time.</summary>
@@ -81,7 +138,7 @@ public sealed partial class MainWindow
         {
             foreach (var (ctl, prop, scale, _) in _animRows)
             {
-                if (!Animation.IsAnimated(c, prop)) continue;
+                if (!Animation.IsAnimated(c, prop) && !c.Expressions.ContainsKey(prop)) continue;
                 double v = Animation.Value(c, prop, _session.LocalTime(c)) * scale;
                 if (ctl is NumberBox nb) nb.Value = Math.Round(v, 3);
                 else if (ctl is Slider sl) sl.Value = Math.Clamp(v, sl.Minimum, sl.Maximum);

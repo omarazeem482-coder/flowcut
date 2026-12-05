@@ -535,6 +535,16 @@ public sealed class EditorSession
 
     public bool SetMagnetic(bool on) => Execute(on ? "Magnetic timeline on" : "Magnetic timeline off", (_, seq) => { seq.Magnetic = on; return true; });
 
+    /// <summary>Sets (or clears, with null/empty) the expression on a property.</summary>
+    public bool SetExpression(Guid clipId, string prop, string? expr) => Execute(string.IsNullOrWhiteSpace(expr) ? "Remove expression" : "Expression", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || prop == Prop.Speed) return false;
+        if (string.IsNullOrWhiteSpace(expr)) return c.Expressions.Remove(prop);
+        if (c.Expressions.TryGetValue(prop, out var old) && old == expr) return false;
+        c.Expressions[prop] = expr.Trim();
+        return true;
+    }, "expr:" + clipId + prop);
+
     // ------------------------------------------------------------------ parenting and precomps
 
     /// <summary>Links a clip to a parent (null object or any layer). Pass null to unlink. Refuses loops.</summary>

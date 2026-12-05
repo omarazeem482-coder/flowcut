@@ -100,8 +100,16 @@ public static class Animation
 
     public static bool IsAnimated(Clip c, string prop) => c.Keyframes.TryGetValue(prop, out var k) && k.Count > 0;
 
-    /// <summary>Value of a property at clip-local time <paramref name="lt"/>.</summary>
+    /// <summary>Value of a property at clip-local time <paramref name="lt"/> (keyframes, then any expression).</summary>
     public static double Value(Clip c, string prop, long lt)
+    {
+        if (c.Expressions.Count > 0 && prop != Prop.Speed && c.Expressions.TryGetValue(prop, out var ex) && !string.IsNullOrWhiteSpace(ex))
+            return Expressions.Evaluate(c, prop, ex, lt);
+        return KeyedValue(c, prop, lt);
+    }
+
+    /// <summary>The keyframed (or static) value, ignoring expressions.</summary>
+    public static double KeyedValue(Clip c, string prop, long lt)
     {
         if (!c.Keyframes.TryGetValue(prop, out var keys) || keys.Count == 0) return GetBase(c, prop);
         if (lt <= keys[0].Time) return keys[0].Value;
