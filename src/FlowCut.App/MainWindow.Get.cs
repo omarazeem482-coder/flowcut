@@ -39,6 +39,7 @@ public sealed partial class MainWindow
     private void BuildGetLibrary(StackPanel p)
     {
         p.Children.Add(ToolStrip());
+        BuildBackgroundRemoval(p);
         BuildSmartCuts(p);
         BuildAudioTools(p);
         BuildMotionTools(p);
@@ -456,6 +457,65 @@ public sealed partial class MainWindow
         var file = await picker.PickSaveFileAsync();
         if (file == null) return;
         await File.WriteAllTextAsync(file.Path, Captions.ToSrt(caps));
+    }
+
+    // ---------------------------------------------------------------- background removal
+
+    private void BuildBackgroundRemoval(StackPanel p)
+    {
+        var body = Body(Group(p, "Remove background", "One click: cut the person or object out of a video or picture. Runs on your graphics card.", open: true));
+        var model = Ui.Combo(Services.OnnxSegmenter.Models.Select(m => (m.Id, $"{m.Name} · {m.SizeMb} MB")), _settings.CutoutModel ?? "people");
+        model.SelectionChanged += (_, _) => { _settings.CutoutModel = Ui.Selected<string>(model); _settings.Save(); };
+        body.Children.Add(Ui.Row("Model", model));
+        var soft = Ui.Slider(0.25, 0, 0.8, 0.05);
+        body.Children.Add(Ui.Row("Edge softness", soft));
+        var shift = Ui.Slider(0, -4, 4, 1);
+        body.Children.Add(Ui.Row("Shrink / grow edge", shift));
+        var steady = Ui.Slider(0.35, 0, 0.8, 0.05);
+        body.Children.Add(Ui.Row("Reduce flicker", steady));
+        body.Children.Add(new Button { Content = "Remove background from selected clip", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch }
+            .Also(b => b.Click += (_, _) => _ = RemoveBackground(Services.OnnxSegmenter.Models.First(m => m.Id == (Ui.Selected<string>(model) ?? "people")),
+                new MatteRefiner { Softness = soft.Value, Shift = (int)shift.Value, Temporal = steady.Value })));
+        body.Children.Add(Note("Makes a new transparent copy (ProRes 4444 .mov, or .png for pictures) and swaps it in. Put a new background on the track below. First use downloads the model."));
+    }
+
+    private Task RemoveBackground(Services.SegmentModel model, MatteRefiner refiner)
+    {
+        if (SelectedMedia("Select a video or picture on the timeline first.", video: true) is not (Track _, Clip c, MediaAsset m)) return Task.CompletedTask;
+        if (c.Reverse || c.Keyframes.ContainsKey(Prop.Speed)) { ShowMessage("Remove background", "Turn off reverse and speed ramps on this clip first (you can add them back after)."); return Task.CompletedTask; }
+        return RunJob("Remove background", async ct =>
+        {
+            JobProgress("Getting the AI model ready…", null);
+            using var seg = await Services.OnnxSegmenter.LoadAsync(model, new Progress<double>(f => JobProgress($"Downloading the {model.Name.Split(' ')[0].ToLower()} model…", f)), ct);
+            string name = Path.GetFileNameWithoutExtension(m.Path);
+            string outPath;
+            long newIn = 0;
+            if (m.IsStill)
+            {
+                outPath = Path.Combine(GeneratedDir, $"{name} (cutout).png");
+                JobProgress("Cutting out…", null);
+                await StillCutout.ProcessAsync(m, seg, refiner, outPath, ct);
+            }
+            else
+            {
+                outPath = Path.Combine(GeneratedDir, $"{name} (cutout {DateTime.Now:HHmmss}).mov");
+                double start = Sec(c.SourceIn), len = Sec(c.SourceLength);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                await BackgroundRemover.ProcessAsync(m, start, len, seg, refiner, outPath,
+                    new Progress<double>(f => JobProgress($"Cutting out {f:P0}{(seg.UsingGpu ? "" : " (CPU — slower)")}" +
+                        (f > 0.02 ? $" · about {TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * (1 - f) / f):m\:ss} left" : ""), f)), ct);
+            }
+            var items = await _library.ImportAsync(new[] { outPath });
+            if (items.FirstOrDefault() is not { } it) return "The cut-out file couldn't be imported.";
+            _session.Execute("Remove background", (_, s) =>
+            {
+                if (s.Find(c.Id) is not (Track, Clip cc)) return false;
+                cc.MediaId = it.Asset.Id;
+                cc.SourceIn = newIn;
+                return true;
+            });
+            return null;
+        });
     }
 
     // ---------------------------------------------------------------- smart cuts

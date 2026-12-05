@@ -433,3 +433,89 @@ public static class MediaAnalyzer
             "-hide_banner", "-y", "-i", input, "-vn", "-af", "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "pcm_s16le", output,
         }, ct);
 }
+
+/// <summary>
+/// One-click background removal: decodes a range of a video, cuts out the subject on every frame with an
+/// <see cref="ISegmenter"/>, and writes a ProRes 4444 .mov with transparency (plus the original sound).
+/// </summary>
+public static class BackgroundRemover
+{
+    public static async Task ProcessAsync(FlowCut.Core.Model.MediaAsset m, double start, double length, ISegmenter seg, MatteRefiner refiner,
+        string outPath, IProgress<double>? progress, CancellationToken ct, int maxSize = 1920)
+    {
+        var (w, h) = FfmpegFrameReader.FitSize(m.Width, m.Height, maxSize, maxSize);
+        var rate = m.FrameRate ?? FlowCut.Core.Time.FrameRate.Fps30;
+        string r = $"{rate.Numerator}/{rate.Denominator}";
+        long total = Math.Max(1, (long)Math.Round(length * rate.Value));
+        var dec = Process.Start(ProcessRunner.Info(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", ProcessRunner.F(start), "-t", ProcessRunner.F(length), "-i", m.DecodePath,
+            "-an", "-sn", "-fps_mode", "cfr", "-r", r, "-vf", $"scale={w}:{h}:flags=bicubic,format=bgra", "-f", "rawvideo", "pipe:1",
+        }))!;
+        ProcessRunner.DrainStderr(dec);
+        var encArgs = new List<string>
+        {
+            "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{w}x{h}", "-r", r, "-i", "pipe:0",
+        };
+        if (m.HasAudio) encArgs.AddRange(new[] { "-ss", ProcessRunner.F(start), "-t", ProcessRunner.F(length), "-i", m.Path, "-map", "0:v", "-map", "1:a?", "-c:a", "pcm_s16le" });
+        encArgs.AddRange(new[] { "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-alpha_bits", "16", "-vendor", "apl0", "-shortest", outPath });
+        var enc = Process.Start(ProcessRunner.Info(FfmpegLocator.Ffmpeg, encArgs, stdin: true))!;
+        var encErr = ProcessRunner.DrainStderr(enc);
+        try
+        {
+            using (ct.Register(() => { ProcessRunner.TryKill(dec); ProcessRunner.TryKill(enc); }))
+            {
+                var input = dec.StandardOutput.BaseStream;
+                var output = enc.StandardInput.BaseStream;
+                long n = 0;
+                while (true)
+                {
+                    var f = new BgraFrame(w, h);
+                    int read = 0;
+                    while (read < f.Data.Length)
+                    {
+                        int k = await input.ReadAsync(f.Data.AsMemory(read), ct);
+                        if (k == 0) break;
+                        read += k;
+                    }
+                    if (read < f.Data.Length) break;
+                    var mask = await Task.Run(() => seg.Segment(f), ct);
+                    refiner.Apply(f, mask, seg.InputSize);
+                    await output.WriteAsync(f.Data, ct);
+                    progress?.Report(Math.Min(1, ++n / (double)total));
+                }
+                output.Close();
+                await enc.WaitForExitAsync(CancellationToken.None);
+            }
+            ct.ThrowIfCancellationRequested();
+            if (enc.ExitCode != 0) throw new InvalidOperationException("FFmpeg couldn't write the cut-out video: " + encErr.ToString().Trim().Split('\n').LastOrDefault());
+        }
+        finally
+        {
+            ProcessRunner.TryKill(dec); ProcessRunner.TryKill(enc);
+            try { dec.WaitForExit(2000); enc.WaitForExit(2000); } catch (InvalidOperationException) { }
+            dec.Dispose(); enc.Dispose();
+        }
+    }
+}
+
+public static class StillCutout
+{
+    /// <summary>Background removal for a picture: writes a PNG with transparency.</summary>
+    public static async Task ProcessAsync(FlowCut.Core.Model.MediaAsset m, ISegmenter seg, MatteRefiner refiner, string outPng, CancellationToken ct, int maxSize = 4096)
+    {
+        BgraFrame f;
+        using (var r = new FfmpegFrameReader { HardwareDecode = false })
+            f = (r.GetFrame(m, 0, maxSize, maxSize, Guid.NewGuid()) ?? throw new InvalidOperationException("Couldn't read the picture.")).Copy();
+        var mask = await Task.Run(() => seg.Segment(f), ct);
+        refiner.Temporal = 0;
+        refiner.Apply(f, mask, seg.InputSize);
+        var psi = ProcessRunner.Info(FfmpegLocator.Ffmpeg, new[] { "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{f.Width}x{f.Height}", "-i", "pipe:0", "-frames:v", "1", outPng }, stdin: true);
+        using var p = Process.Start(psi)!;
+        var err = ProcessRunner.DrainStderr(p);
+        await p.StandardInput.BaseStream.WriteAsync(f.Data, ct);
+        p.StandardInput.Close();
+        await p.WaitForExitAsync(ct);
+        if (p.ExitCode != 0) throw new InvalidOperationException("Couldn't save the cut-out picture: " + err);
+    }
+}

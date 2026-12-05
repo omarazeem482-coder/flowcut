@@ -49,7 +49,7 @@ public sealed class FfmpegFrameReader : IFrameSource
             if (d == null || target < d.Next || target - d.Next > maxAhead)
             {
                 d?.Dispose();
-                d = new Decoder(media.DecodePath, w, h, rate, target, HardwareDecode);
+                d = new Decoder(media.DecodePath, w, h, rate, target, HardwareDecode && !media.HasAlpha, alpha: media.HasAlpha);
                 _decoders[streamKey] = d;
                 Restarts++;
             }
@@ -61,7 +61,7 @@ public sealed class FfmpegFrameReader : IFrameSource
                 // back up one second and keep the final decoded frame.
                 d.Dispose();
                 long back = Math.Max(0, target - (long)Math.Ceiling(rate.Value));
-                d = new Decoder(media.DecodePath, w, h, rate, back, HardwareDecode);
+                d = new Decoder(media.DecodePath, w, h, rate, back, HardwareDecode && !media.HasAlpha, alpha: media.HasAlpha);
                 _decoders[streamKey] = d;
                 Restarts++;
                 while (d.ReadFrame()) { }
@@ -111,13 +111,15 @@ public sealed class FfmpegFrameReader : IFrameSource
         private bool _eof;
         private readonly bool _still; // stills (PNG etc.) can carry real transparency
 
-        public Decoder(string path, int w, int h, FrameRate rate, long startFrame, bool hw, bool still = false)
+        public Decoder(string path, int w, int h, FrameRate rate, long startFrame, bool hw, bool still = false, bool alpha = false)
         {
-            Path = path; W = w; H = h; Next = startFrame; _size = w * h * 4; _still = still;
+            Path = path; W = w; H = h; Next = startFrame; _size = w * h * 4; _still = still || alpha;
             var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin" };
             if (hw) args.AddRange(new[] { "-hwaccel", "auto" });
             if (!still && startFrame > 0)
                 args.AddRange(new[] { "-ss", ProcessRunner.F(Flicks.ToSeconds(rate.FrameToTime(startFrame))) });
+            // VP9/WebM keeps alpha in a side channel only libvpx decodes.
+            if (alpha && path.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)) args.AddRange(new[] { "-c:v", "libvpx-vp9" });
             args.AddRange(new[] { "-i", path, "-an", "-sn", "-dn" });
             if (still) args.AddRange(new[] { "-frames:v", "1" });
             // Constant frame rate output at the media's own rate: output frame k == source frame startFrame + k.

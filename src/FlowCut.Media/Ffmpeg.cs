@@ -142,7 +142,8 @@ public sealed class FfprobeMediaProbe : IMediaProbe
             m.Rotation = ReadRotation(vs);
             if (Math.Abs(m.Rotation) % 180 == 90) (m.Width, m.Height) = (m.Height, m.Width); // ffmpeg auto-rotates on decode
             string pix = vs.TryGetProperty("pix_fmt", out var pf) ? pf.GetString() ?? "" : "";
-            m.NeedsProxy = NeedsProxy(m.VideoCodec, m.Width, m.Height, pix);
+            m.HasAlpha = HasAlphaFormat(pix) || (vs.TryGetProperty("tags", out var vt) && vt.TryGetProperty("alpha_mode", out var am) && am.GetString() == "1");
+            m.NeedsProxy = !m.HasAlpha && NeedsProxy(m.VideoCodec, m.Width, m.Height, pix);
         }
         if (a is JsonElement au)
         {
@@ -156,6 +157,9 @@ public sealed class FfprobeMediaProbe : IMediaProbe
         if (m.Kind == MediaKind.Video && m.FrameRate == null) m.FrameRate = FrameRate.Fps30;
         return m;
     }
+
+    public static bool HasAlphaFormat(string pix) =>
+        pix.StartsWith("yuva") || pix.StartsWith("gbrap") || pix.StartsWith("ya") || pix is "rgba" or "bgra" or "argb" or "abgr" or "rgba64le" or "rgba64be" or "bgra64le" or "pal8";
 
     /// <summary>Footage that is too heavy to scrub smoothly gets an edit-friendly proxy.</summary>
     public static bool NeedsProxy(string? codec, int w, int h, string pixFmt)

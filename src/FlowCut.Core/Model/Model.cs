@@ -38,6 +38,8 @@ public sealed class MediaAsset
     public string? VideoCodec { get; set; }
     public int Rotation { get; set; }
     public bool NeedsProxy { get; set; }
+    /// <summary>The video carries transparency (e.g. ProRes 4444, VP9 alpha, PNG).</summary>
+    public bool HasAlpha { get; set; }
     public string? ProxyPath { get; set; }
 
     [JsonIgnore] public bool IsStill => Kind == MediaKind.Image;

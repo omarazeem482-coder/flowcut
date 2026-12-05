@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using FlowCut.Core.Analysis;
 using FlowCut.Media;
+using FlowCut.Core.Analysis;
 using Xunit;
 
 namespace FlowCut.Media.Tests;
@@ -144,6 +145,46 @@ public class RampAudioExportTests
         var buf = new float[4800 * 2];
         using (var ar = new FfmpegAudioReader()) ar.Read(info, Guid.NewGuid(), FlowCut.Core.Time.Flicks.FromSeconds(0.3), buf, 4800);
         Assert.True(buf.Max(Math.Abs) > 0.05, $"level {buf.Max(Math.Abs)}");
+        Fixtures.Delete(outPath);
+    }
+}
+
+public class BackgroundRemovalTests
+{
+    private sealed class LeftHalf : ISegmenter
+    {
+        public int Calls;
+        public int InputSize => 32;
+        public float[] Segment(FlowCut.Core.Rendering.BgraFrame frame)
+        {
+            Calls++;
+            var m = new float[32 * 32];
+            for (int y = 0; y < 32; y++) for (int x = 0; x < 16; x++) m[y * 32 + x] = 1;
+            return m;
+        }
+        public void Dispose() { }
+    }
+
+    [FfmpegFact]
+    public async Task CutsOutSubject_ToProResWithAlpha_ThatDecodesTransparent()
+    {
+        var red = await Fixtures.Probe("red.mp4");
+        var outPath = Path.Combine(Path.GetTempPath(), $"flowcut-cutout-{Guid.NewGuid():N}.mov");
+        var seg = new LeftHalf();
+        await BackgroundRemover.ProcessAsync(red, 0.5, 1, seg, new MatteRefiner { Softness = 0.1 }, outPath, null, CancellationToken.None);
+        Assert.InRange(seg.Calls, 29, 31);
+        var info = await new FfprobeMediaProbe().ProbeAsync(outPath);
+        Assert.True(info.HasAlpha);
+        Assert.True(info.HasAudio);
+        Assert.False(info.NeedsProxy);
+        using (var r = new FfmpegFrameReader { HardwareDecode = false })
+        {
+            var f = r.GetFrame(info, FlowCut.Core.Time.Flicks.FromSeconds(0.5), 160, 90, Guid.NewGuid())!;
+            Assert.False(f.IsOpaque);
+            uint left = f.GetPixel(20, 45), right = f.GetPixel(140, 45);
+            Assert.True(left >> 24 > 240 && ((left >> 16) & 255) > 200, $"left {left:X8}");
+            Assert.True(right >> 24 < 15, $"right {right:X8}");
+        }
         Fixtures.Delete(outPath);
     }
 }

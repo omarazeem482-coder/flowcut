@@ -238,6 +238,52 @@ public class CaptionUpgradeTests
     }
 }
 
+public class MatteTests
+{
+    [Fact]
+    public void Tensor_NormalisesAndOrdersRgb()
+    {
+        var f = new BgraFrame(4, 4);
+        f.Fill(0xFF_FF_80_00); // red 255, green 128, blue 0
+        var t = MatteRefiner.ToTensor(f, 2, (0.5f, 0.5f, 0.5f), (0.5f, 0.5f, 0.5f));
+        Assert.Equal(12, t.Length);
+        Assert.Equal(1, t[0], 3);                 // R plane: (1 - .5)/.5
+        Assert.Equal((128 / 255.0 - .5) / .5, t[4], 3);
+        Assert.Equal(-1, t[8], 3);                // B plane
+    }
+
+    [Fact]
+    public void Refiner_SoftEdgeTemporalAndShift()
+    {
+        var mask = new float[16 * 16];
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 8; x++) mask[y * 16 + x] = 1;
+        var f = new BgraFrame(32, 32); f.Fill(0xFFFFFFFF);
+        new MatteRefiner { Temporal = 0 }.Apply(f, (float[])mask.Clone(), 16);
+        Assert.Equal(255, f.Data[16 * f.Stride + 2 * 4 + 3]);
+        Assert.Equal(0, f.Data[16 * f.Stride + 29 * 4 + 3]);
+        Assert.False(f.IsOpaque);
+
+        var r = new MatteRefiner { Temporal = 0.5, Softness = 0 };
+        var a = new BgraFrame(16, 16); a.Fill(0xFFFFFFFF);
+        r.Apply(a, Enumerable.Repeat(1f, 256).ToArray(), 16);
+        var b = new BgraFrame(16, 16); b.Fill(0xFFFFFFFF);
+        r.Apply(b, new float[256], 16); // 0.5 blend → still at the threshold → kept
+        Assert.Equal(255, b.Data[3]);
+
+        var g = new BgraFrame(16, 16); g.Fill(0xFFFFFFFF);
+        new MatteRefiner { Temporal = 0, Softness = 0, Shift = 2 }.Apply(g, (float[])mask.Clone(), 16);
+        Assert.Equal(255, g.Data[5 * g.Stride + 9 * 4 + 3]); // grown past the original edge (x = 8)
+    }
+
+    [Fact]
+    public void Normalize_StretchesRange()
+    {
+        var m = new[] { 0.2f, 0.4f, 0.6f };
+        MatteRefiner.Normalize(m);
+        Assert.Equal(new[] { 0f, 0.5f, 1f }, m.Select(v => (float)Math.Round(v, 3)).ToArray());
+    }
+}
+
 public class FontTests
 {
     private static string FontsDir()
