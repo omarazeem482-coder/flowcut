@@ -165,3 +165,53 @@ public class MotionBlurTests
         Assert.InRange(Grey(still), 0, 2);                 // switch on but not moving: no blur and no extra work
     }
 }
+
+public class MoreEffectTests
+{
+    private static ResolvedEffect E(EffectType t, params (string, double)[] p)
+    {
+        var d = EffectCatalog.Get(t).Params.ToDictionary(x => x.Name, x => x.Default);
+        foreach (var (k, v) in p) d[k] = v;
+        return new ResolvedEffect(t, d, null);
+    }
+    private static BgraFrame Run(BgraFrame f, params ResolvedEffect[] e) => EffectEngine.Apply(f, e, 1, new Layer(), new CompositeContext(f.Width, f.Height, 1.0));
+    private static BgraFrame Solid(uint c, int w = 40, int h = 20) { var f = new BgraFrame(w, h) { IsOpaque = true }; f.Fill(c); return f; }
+
+    [Fact]
+    public void ColourEffects_DoWhatTheySay()
+    {
+        Assert.Equal(0xFF808080u, Run(Solid(0xFF808080), E(EffectType.Levels)).GetPixel(0, 0) | 0xFF000000); // defaults change nothing
+        Assert.Equal(255u, Run(Solid(0xFF808080), E(EffectType.Levels, ("inWhite", 128))).GetPixel(0, 0) & 0xFF);
+        var bw = Run(Solid(0xFFFF0000), E(EffectType.BlackWhite)).GetPixel(0, 0);
+        Assert.Equal((bw >> 16) & 0xFF, bw & 0xFF);                       // grey
+        Assert.True((Run(Solid(0xFF606060), E(EffectType.Exposure, ("stops", 1))).GetPixel(0, 0) & 0xFF) > 0x80);
+        Assert.Equal(0xFF000000u, Run(Solid(0xFF000000), E(EffectType.Tint)).GetPixel(0, 0)); // black stays black
+        Assert.Equal(0xFF0000FFu, Run(Solid(0xFFFF0000), E(EffectType.Fill, ("r", 0), ("g", 0), ("b", 255))).GetPixel(5, 5));
+    }
+
+    [Fact]
+    public void Generators_GradientNoiseAndDisplace()
+    {
+        var g = Run(Solid(0xFF000000, 100, 10), E(EffectType.GradientRamp));
+        Assert.True(((g.GetPixel(2, 5) >> 16) & 0xFF) > 230 && (g.GetPixel(97, 5) & 0xFF) > 230); // start colour left, end colour right
+        var n = Run(Solid(0xFF000000, 100, 100), E(EffectType.FractalNoise, ("scale", 20)));
+        var vals = Enumerable.Range(0, 100).Select(i => n.GetPixel(i, i) & 0xFF).ToList();
+        Assert.True(vals.Max() - vals.Min() > 60);
+        Assert.Equal(n.Data, Run(Solid(0xFF000000, 100, 100), E(EffectType.FractalNoise, ("scale", 20))).Data); // deterministic
+        var stripes = new BgraFrame(100, 100) { IsOpaque = true };
+        for (int y = 0; y < 100; y++) for (int x = 0; x < 100; x++) { int i = y * stripes.Stride + x * 4; stripes.Data[i] = stripes.Data[i + 1] = stripes.Data[i + 2] = (byte)(x % 20 < 10 ? 255 : 0); stripes.Data[i + 3] = 255; }
+        var moved = Run(stripes.Copy(), E(EffectType.TurbulentDisplace, ("amount", 15)));
+        Assert.NotEqual(stripes.Data, moved.Data);
+    }
+
+    [Fact]
+    public void PosterizeTime_HoldsTheLayer()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        var c = s.AddGenerated(ClipKind.Shape, 0, x => { Animation.SetKey(x, Prop.X, 0, 0, 0).Easing = EasingKind.Linear; Animation.SetKey(x, Prop.X, S(1), 100, 0); }, S(2))!;
+        s.AddEffect(c.Id, EffectType.PosterizeTime); // 8 fps
+        double X(double sec) => FrameEvaluator.ClipLayer(s.Sequence, s.Sequence.Find(c.Id)!.Value.Clip, S(sec), 0, _ => null)!.Transform.Tx;
+        Assert.Equal(X(0.13), X(0.2), 6);   // same 1/8 s step
+        Assert.NotEqual(X(0.2), X(0.26));   // next step
+    }
+}

@@ -263,6 +263,7 @@ public enum EffectType
     GaussianBlur, DirectionalBlur, RadialBlur, Glow, Sharpen, ChromaticAberration, Vhs, FilmGrain, Shake,
     WaveWarp, Vignette, LensFlare, ColorCorrect, ColorWheels, Curves, HslSecondary, Lut, ChromaKey, LumaKey, Invert, Mosaic,
     DropShadow, CustomShader,
+    Levels, Exposure, BlackWhite, Tint, Fill, GradientRamp, FractalNoise, TurbulentDisplace, PosterizeTime,
 }
 
 public sealed class Effect
@@ -311,6 +312,15 @@ public static class EffectCatalog
         new(EffectType.ChromaticAberration, "Chromatic aberration", "Stylize", new[] { P("amount", "Amount (px)", 0, 40, 6, 0.5), P("angle", "Angle (°)", -180, 180, 0, 1) }),
         new(EffectType.Mosaic, "Mosaic", "Stylize", new[] { P("size", "Block size (px)", 2, 120, 16, 1) }),
         new(EffectType.Invert, "Invert", "Stylize", new[] { P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.Levels, "Levels", "Color", new[] { P("inBlack", "Input black", 0, 254, 0, 1), P("inWhite", "Input white", 1, 255, 255, 1), P("gamma", "Gamma", 0.1, 5, 1, 0.01), P("outBlack", "Output black", 0, 255, 0, 1), P("outWhite", "Output white", 0, 255, 255, 1) }),
+        new(EffectType.Exposure, "Exposure", "Color", new[] { P("stops", "Exposure (stops)", -5, 5, 0, 0.05), P("offset", "Offset", -0.5, 0.5, 0, 0.01), P("gamma", "Gamma", 0.2, 3, 1, 0.01) }),
+        new(EffectType.BlackWhite, "Black & white", "Color", new[] { P("amount", "Amount", 0, 1, 1, 0.01), P("contrast", "Contrast", 0, 2, 1, 0.01) }),
+        new(EffectType.Tint, "Tint", "Color", new[] { P("r", "Tint red", 0, 255, 255, 1), P("g", "Tint green", 0, 255, 180, 1), P("b", "Tint blue", 0, 255, 90, 1), P("amount", "Amount", 0, 1, 0.6, 0.01) }),
+        new(EffectType.Fill, "Fill", "Generate", new[] { P("r", "Red", 0, 255, 255, 1), P("g", "Green", 0, 255, 255, 1), P("b", "Blue", 0, 255, 255, 1), P("amount", "Amount", 0, 1, 1, 0.01) }),
+        new(EffectType.GradientRamp, "Gradient ramp", "Generate", new[] { P("angle", "Angle (°)", 0, 360, 90, 1), P("r1", "Start red", 0, 255, 255, 1), P("g1", "Start green", 0, 255, 90, 1), P("b1", "Start blue", 0, 255, 60, 1), P("r2", "End red", 0, 255, 60, 1), P("g2", "End green", 0, 255, 80, 1), P("b2", "End blue", 0, 255, 255, 1), P("amount", "Blend", 0, 1, 1, 0.01) }),
+        new(EffectType.FractalNoise, "Fractal noise", "Generate", new[] { P("scale", "Scale (px)", 4, 800, 120, 1), P("complexity", "Complexity", 1, 8, 4, 1), P("contrast", "Contrast", 0.2, 4, 1.2, 0.01), P("evolution", "Evolution speed", 0, 5, 0.5, 0.01), P("amount", "Blend", 0, 1, 1, 0.01) }),
+        new(EffectType.TurbulentDisplace, "Turbulent displace", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 25, 0.5), P("size", "Size (px)", 4, 600, 80, 1), P("speed", "Evolution speed", 0, 5, 0.5, 0.01) }),
+        new(EffectType.PosterizeTime, "Posterize time", "Time", new[] { P("fps", "Frame rate", 1, 60, 8, 1) }),
         new(EffectType.CustomShader, "Custom shader", "Stylize", new[] { P("amount", "Amount", 0, 1, 1, 0.01), P("param1", "Param 1", -10, 10, 1, 0.01), P("param2", "Param 2", -10, 10, 0, 0.01) }),
         new(EffectType.DropShadow, "Drop shadow", "Stylize", new[] { P("distance", "Distance (px)", 0, 300, 14, 1), P("angle", "Angle (°)", 0, 360, 135, 1), P("softness", "Softness (px)", 0, 120, 12, 0.5), P("opacity", "Opacity", 0, 1, 0.6, 0.01) }),
         new(EffectType.Shake, "Camera shake", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 20, 1), P("frequency", "Frequency (Hz)", 0.1, 30, 6, 0.1), P("rotation", "Rotation (°)", 0, 20, 1.5, 0.1) }),

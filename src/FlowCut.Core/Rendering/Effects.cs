@@ -11,6 +11,103 @@ namespace FlowCut.Core.Rendering;
 /// </summary>
 public static class EffectEngine
 {
+    private static void ApplyLut8(BgraFrame f, byte[] lut)
+    {
+        var d = f.Data;
+        Parallel.For(0, f.Height, y =>
+        {
+            for (int i = y * f.Stride, e = i + f.Stride; i < e; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+        });
+    }
+
+    public static void Levels(BgraFrame f, double inB, double inW, double gamma, double outB, double outW)
+    {
+        var lut = new byte[256];
+        double range = Math.Max(1, inW - inB), ig = 1 / Math.Max(0.01, gamma);
+        for (int i = 0; i < 256; i++)
+        {
+            double u = Math.Clamp((i - inB) / range, 0, 1);
+            lut[i] = (byte)Math.Clamp(Math.Round(outB + Math.Pow(u, ig) * (outW - outB)), 0, 255);
+        }
+        ApplyLut8(f, lut);
+    }
+
+    private static void Gradient(BgraFrame f, ResolvedEffect e)
+    {
+        double a = e["angle"] * Math.PI / 180, dx = Math.Sin(a), dy = -Math.Cos(a); // 90° = left → right
+        double half = (Math.Abs(dx) * f.Width + Math.Abs(dy) * f.Height) / 2;
+        double cx = f.Width / 2.0, cy = f.Height / 2.0, amt = e["amount"];
+        double r1 = e["r1"], g1 = e["g1"], b1 = e["b1"], r2 = e["r2"], g2 = e["g2"], b2 = e["b2"];
+        var d = f.Data;
+        Parallel.For(0, f.Height, y =>
+        {
+            for (int x = 0; x < f.Width; x++)
+            {
+                double u = Math.Clamp(((x + 0.5 - cx) * dx + (y + 0.5 - cy) * dy) / (2 * half) + 0.5, 0, 1);
+                int i = y * f.Stride + x * 4;
+                d[i] = (byte)(d[i] + ((b1 + (b2 - b1) * u) - d[i]) * amt);
+                d[i + 1] = (byte)(d[i + 1] + ((g1 + (g2 - g1) * u) - d[i + 1]) * amt);
+                d[i + 2] = (byte)(d[i + 2] + ((r1 + (r2 - r1) * u) - d[i + 2]) * amt);
+            }
+        });
+    }
+
+    /// <summary>Smooth 2D value noise in −1..1.</summary>
+    public static double Noise2(double x, double y, int seed)
+    {
+        int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y);
+        double fx = x - ix, fy = y - iy;
+        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+        double a = Noise.Hash2(ix, iy, seed), b = Noise.Hash2(ix + 1, iy, seed), c = Noise.Hash2(ix, iy + 1, seed), d = Noise.Hash2(ix + 1, iy + 1, seed);
+        return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+    }
+
+    private static double Fbm(double x, double y, int octaves, double evo)
+    {
+        double sum = 0, amp = 1, norm = 0;
+        for (int o = 0; o < octaves; o++)
+        {
+            // Evolution blends between two noise fields so it flows instead of jumping.
+            double e = evo * (1 + o * 0.5), ef = e - Math.Floor(e);
+            int s0 = (int)Math.Floor(e) * 7 + o * 131;
+            double n = Noise2(x, y, s0) * (1 - ef) + Noise2(x, y, s0 + 7) * ef;
+            sum += n * amp; norm += amp; amp *= 0.5; x *= 2.03; y *= 2.03;
+        }
+        return sum / norm;
+    }
+
+    private static void FractalNoise(BgraFrame f, double scale, int octaves, double contrast, double evo, double amount)
+    {
+        var d = f.Data;
+        scale = Math.Max(1, scale);
+        Parallel.For(0, f.Height, y =>
+        {
+            for (int x = 0; x < f.Width; x++)
+            {
+                double v = Math.Clamp(Fbm(x / scale, y / scale, Math.Clamp(octaves, 1, 8), evo) * contrast * 1.4 * 0.5 + 0.5, 0, 1) * 255;
+                int i = y * f.Stride + x * 4;
+                d[i] = (byte)(d[i] + (v - d[i]) * amount); d[i + 1] = (byte)(d[i + 1] + (v - d[i + 1]) * amount); d[i + 2] = (byte)(d[i + 2] + (v - d[i + 2]) * amount);
+            }
+        });
+    }
+
+    private static BgraFrame Turbulent(BgraFrame s, double amount, double size, double evo)
+    {
+        if (amount < 0.1) return s;
+        var o = new BgraFrame(s.Width, s.Height) { IsOpaque = s.IsOpaque };
+        size = Math.Max(1, size);
+        Parallel.For(0, s.Height, y =>
+        {
+            for (int x = 0; x < s.Width; x++)
+            {
+                double ox = Fbm(x / size, y / size, 3, evo) * amount, oy = Fbm(x / size + 31.7, y / size + 17.3, 3, evo) * amount;
+                int sx = Math.Clamp((int)Math.Round(x + ox), 0, s.Width - 1), sy = Math.Clamp((int)Math.Round(y + oy), 0, s.Height - 1);
+                Buffer.BlockCopy(s.Data, sy * s.Stride + sx * 4, o.Data, y * o.Stride + x * 4, 4);
+            }
+        });
+        return o;
+    }
+
     /// <summary>
     /// Runs a custom pixel shader on a frame (set by the app, which compiles HLSL for the graphics card).
     /// Arguments: frame, shader code, time (s), amount, param1, param2. Null result = leave the frame as is.
@@ -40,6 +137,49 @@ public static class EffectEngine
                 case EffectType.ColorWheels: Wheels(f, e); break;
                 case EffectType.Curves: Curves(f, e); break;
                 case EffectType.HslSecondary: Hsl(f, e["hue"], e["range"], e["hueShift"], e["saturation"], e["lightness"]); break;
+                case EffectType.Levels: Levels(f, e["inBlack"], e["inWhite"], e["gamma"], e["outBlack"], e["outWhite"]); break;
+                case EffectType.Exposure:
+                {
+                    double gain = Math.Pow(2, e["stops"]), off = e["offset"], ig = 1 / Math.Max(0.05, e["gamma"]);
+                    var exp = new byte[256];
+                    for (int i = 0; i < 256; i++)
+                    {
+                        double lin = Math.Pow(i / 255.0, 2.2) * gain + off; // work in (approximately) linear light
+                        exp[i] = (byte)Math.Clamp(Math.Round(Math.Pow(Math.Max(0, lin), 1 / 2.2 * ig) * 255), 0, 255);
+                    }
+                    ApplyLut8(f, exp);
+                    break;
+                }
+                case EffectType.BlackWhite:
+                {
+                    float a = (float)e["amount"], k = (float)e["contrast"];
+                    PerPixel(f, (ref float r, ref float g, ref float b) =>
+                    {
+                        float l = Math.Clamp((0.2126f * r + 0.7152f * g + 0.0722f * b - 128) * k + 128, 0, 255);
+                        r += (l - r) * a; g += (l - g) * a; b += (l - b) * a;
+                    });
+                    break;
+                }
+                case EffectType.Tint:
+                {
+                    float tr = (float)e["r"], tg = (float)e["g"], tb = (float)e["b"], a = (float)e["amount"];
+                    PerPixel(f, (ref float r, ref float g, ref float b) =>
+                    {
+                        float l = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f; // black stays black, white becomes the tint
+                        r += (tr * l - r) * a; g += (tg * l - g) * a; b += (tb * l - b) * a;
+                    });
+                    break;
+                }
+                case EffectType.Fill:
+                {
+                    float fr = (float)e["r"], fg = (float)e["g"], fb = (float)e["b"], a = (float)e["amount"];
+                    PerPixel(f, (ref float r, ref float g, ref float b) => { r += (fr - r) * a; g += (fg - g) * a; b += (fb - b) * a; });
+                    break;
+                }
+                case EffectType.GradientRamp: Gradient(f, e); break;
+                case EffectType.FractalNoise: FractalNoise(f, e["scale"] * srcPerSeqPx, (int)e["complexity"], e["contrast"], t * e["evolution"], e["amount"]); break;
+                case EffectType.TurbulentDisplace: f = Turbulent(f, e["amount"] * srcPerSeqPx, e["size"] * srcPerSeqPx, t * e["speed"]); break;
+                case EffectType.PosterizeTime: break; // handled by the evaluator (it holds the layer's time)
                 case EffectType.CustomShader:
                     if (!string.IsNullOrWhiteSpace(e.Shader) && ShaderHost?.Invoke(f, e.Shader!, t, e["amount"], e["param1"], e["param2"]) is { } shaded) f = shaded;
                     break;

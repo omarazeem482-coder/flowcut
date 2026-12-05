@@ -184,6 +184,13 @@ public static class FrameEvaluator
     public static Layer? ClipLayer(Sequence seq, Clip c, long t, int index, Func<Guid, MediaAsset?> media,
         double offX = 0, double offY = 0, double extraScale = 1, double extraRot = 0, double scaleXOnly = 1)
     {
+        // Posterize time: the layer only updates N times a second (stop-motion / anime look).
+        if (c.Effects.FirstOrDefault(e => e.Enabled && e.Type == EffectType.PosterizeTime) is { } pt)
+        {
+            double fps = Math.Clamp(pt.Params.TryGetValue("fps", out var pv) ? pv : 8, 1, 120);
+            long step = (long)(Flicks.PerSecond / fps);
+            t = c.Start + (t - c.Start) / step * step;
+        }
         long lt = Math.Clamp(t - c.Start, 0, Math.Max(0, c.Duration - 1));
         double W = seq.Width, H = seq.Height;
         MediaAsset? m = null;
