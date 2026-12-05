@@ -274,6 +274,8 @@ public sealed class Effect
     public Dictionary<string, double> Params { get; set; } = new();
     /// <summary>.cube file for the LUT effect.</summary>
     public string? LutPath { get; set; }
+    /// <summary>Which one-click preset added this effect (e.g. "filter:cinematic"), so it can be replaced as a group.</summary>
+    public string? Preset { get; set; }
     /// <summary>Pixel shader code for the custom shader effect (HLSL; GLSL-style names also work).</summary>
     public string? Shader { get; set; }
     public Effect Clone() { var e = (Effect)MemberwiseClone(); e.Params = new(Params); return e; }

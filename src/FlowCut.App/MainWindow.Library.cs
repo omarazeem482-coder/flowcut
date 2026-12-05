@@ -150,7 +150,21 @@ public sealed partial class MainWindow
 
     private void BuildEffectsLibrary(StackPanel p)
     {
-        p.Children.Add(Note("Click an effect to add it to the selected clip. With nothing selected, it goes on an adjustment layer that affects everything below it."));
+        p.Children.Add(Note("Click a filter or effect to add it to the selected clip. With nothing selected, it goes on an adjustment layer that affects everything below it."));
+        p.Children.Add(Ui.Header("Filters"));
+        var fg = TileGrid();
+        AddTile(fg, "None", "Remove the filter", () => { if (_session.Selected is (Track, Clip sc)) _session.ApplyFilter(sc.Id, null); });
+        foreach (var f in FilterPresets.All)
+        {
+            var fid = f.Id;
+            AddTile(fg, f.Name, f.Hint, () =>
+            {
+                if (_session.Selected is (Track tr, Clip c) && tr.Kind == TrackKind.Video) { _session.ApplyFilter(c.Id, fid); return; }
+                var adj = _session.AddGenerated(ClipKind.Adjustment, null, a => a.Name = f.Name, Math.Max(5 * Flicks.PerSecond, _session.Sequence.Duration - _session.Playhead));
+                if (adj != null) _session.ApplyFilter(adj.Id, fid);
+            });
+        }
+        p.Children.Add(fg);
         foreach (var group in EffectCatalog.All.GroupBy(e => e.Category))
         {
             p.Children.Add(Ui.Header(group.Key));

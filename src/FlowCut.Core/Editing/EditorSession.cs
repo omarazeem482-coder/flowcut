@@ -581,6 +581,14 @@ public sealed class EditorSession
         return true;
     });
 
+    /// <summary>Applies a one-click filter (look) to a clip, replacing its previous filter; null removes it.</summary>
+    public bool ApplyFilter(Guid clipId, string? filterId) => Execute(filterId == null ? "Remove filter" : "Filter: " + filterId, (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        FilterPresets.Apply(c, filterId);
+        return true;
+    });
+
     /// <summary>Applies a CapCut-style In/Out/Loop animation preset (replacing the previous one in that slot).</summary>
     public bool ApplyAnimation(Guid clipId, string presetId, AnimPhase phase, double seconds) =>
         Execute($"Animation: {presetId}", (_, seq) =>

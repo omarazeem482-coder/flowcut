@@ -241,3 +241,26 @@ public class TransitionEndpointTests
         }
     }
 }
+
+public class FilterPresetTests
+{
+    [Fact]
+    public void Filters_ReplaceEachOther_KeepUserEffects_AndRender()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        s.SetCanvas(40, 20);
+        var c = s.AddGenerated(ClipKind.Solid, 0, x => x.SolidColor = "#808080", S(1))!;
+        s.AddEffect(c.Id, EffectType.Invert);
+        var r = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor());
+        foreach (var f in FilterPresets.All)
+        {
+            Assert.True(s.ApplyFilter(c.Id, f.Id));
+            var effects = s.Sequence.Find(c.Id)!.Value.Clip.Effects;
+            Assert.Equal(f.Build().Count + 1, effects.Count);       // the previous filter is gone, Invert stays
+            Assert.Equal(EffectType.Invert, effects[^1].Type);
+            r.Render(s.Snapshot(), 0, 40, 20);                      // every look renders
+        }
+        Assert.True(s.ApplyFilter(c.Id, null));
+        Assert.Single(s.Sequence.Find(c.Id)!.Value.Clip.Effects);
+    }
+}
