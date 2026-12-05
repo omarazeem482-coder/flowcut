@@ -17,7 +17,7 @@ public enum TransitionDirection { Left, Right, Up, Down }
 public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut, Hold, Overshoot, Bounce, Elastic, Bezier }
 
 /// <summary>What a clip shows. Media clips reference a file; the others are generated.</summary>
-public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles }
+public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles, Null, Precomp }
 
 /// <summary>A file the project references. Times are flicks.</summary>
 public sealed class MediaAsset
@@ -103,6 +103,17 @@ public sealed class Clip
     public string? SolidColor { get; set; }
     public ParticleLayer? Particles { get; set; }
 
+    // ---- Compositing: parenting and precomps
+    /// <summary>Parent layer (often a null object): this clip follows the parent's move, turn and scale.</summary>
+    public Guid? ParentId { get; set; }
+    /// <summary>The parent's position, rotation and scale when the link was made; only changes since then move the child.</summary>
+    public double ParentRestX { get; set; }
+    public double ParentRestY { get; set; }
+    public double ParentRestRotation { get; set; }
+    public double ParentRestScale { get; set; } = 1;
+    /// <summary>For <see cref="ClipKind.Precomp"/>: the nested composition this clip shows.</summary>
+    public Guid? CompId { get; set; }
+
     [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;
     /// <summary>Source length consumed by the clip (with a speed ramp: the integral of speed).</summary>
@@ -165,6 +176,8 @@ public sealed class Track
 
 public sealed class Sequence
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Main";
     public int Width { get; set; } = 1920;
     public int Height { get; set; } = 1080;
     public FrameRate Rate { get; set; } = FrameRate.Fps30;
@@ -173,6 +186,10 @@ public sealed class Sequence
     /// <summary>When on, the main video track never holds gaps (CapCut behaviour).</summary>
     public bool Magnetic { get; set; } = true;
     public List<Track> Tracks { get; set; } = new();
+    /// <summary>Nested compositions (precomps). Kept in the main sequence only, as a flat list.</summary>
+    public List<Sequence> Compositions { get; set; } = new();
+
+    public Sequence? FindComp(Guid id) => Compositions.FirstOrDefault(c => c.Id == id);
 
     [JsonIgnore] public IEnumerable<Track> VideoTracks => Tracks.Where(t => t.Kind == TrackKind.Video);
     [JsonIgnore] public IEnumerable<Track> AudioTracks => Tracks.Where(t => t.Kind == TrackKind.Audio);
@@ -199,6 +216,7 @@ public sealed class Sequence
     {
         var s = (Sequence)MemberwiseClone();
         s.Tracks = Tracks.Select(t => t.Clone()).ToList();
+        s.Compositions = Compositions.Select(c => c.Clone()).ToList();
         return s;
     }
 

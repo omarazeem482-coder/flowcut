@@ -229,6 +229,7 @@ public sealed partial class MainWindow
         var layers = TileGrid();
         AddTile(layers, "Colour background", "Solid colour, full frame", () => _session.AddGenerated(ClipKind.Solid));
         AddTile(layers, "Adjustment layer", "Effects for everything below", () => _session.AddGenerated(ClipKind.Adjustment));
+        AddTile(layers, "Null object", "Invisible handle: parent layers to it", () => _session.AddGenerated(ClipKind.Null));
         p.Children.Add(layers);
 
         p.Children.Add(Ui.Header("Particles"));

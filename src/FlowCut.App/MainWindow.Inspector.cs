@@ -174,6 +174,20 @@ public sealed partial class MainWindow
                     c.X = c.Y = c.Rotation = 0; c.Scale = 1; c.AnchorX = c.AnchorY = 0.5;
                 });
                 p.Children.Add(reset);
+                // Parenting: follow another layer (often a null object).
+                var others = _session.Sequence.Tracks.Where(t => t.Kind == TrackKind.Video).SelectMany(t => t.Clips)
+                    .Where(o => o.Id != clip.Id).Select(o => ((Guid?)o.Id, (o.Kind == ClipKind.Null ? "◇ " : "") + (o.Name ?? _session.Project.FindMedia(o.MediaId)?.Name ?? o.Kind.ToString()))).ToList();
+                others.Insert(0, (null, "None"));
+                var parent = Ui.Combo(others, clip.ParentId);
+                parent.SelectionChanged += (_, _) => FromInspector(() => _session.SetParent(id, Ui.Selected<Guid?>(parent)));
+                p.Children.Add(Ui.Row("Parent", parent));
+                if (clip.Kind == ClipKind.Null) p.Children.Add(Note("A null is invisible. Set it as the Parent of other layers, then animate the null to move them all together."));
+            }
+            if (clip.Kind == ClipKind.Precomp && clip.CompId is Guid cid)
+            {
+                var open = new Button { Content = "Open precomp", Margin = new Thickness(0, 6, 0, 0) };
+                open.Click += (_, _) => _session.OpenComp(cid);
+                p.Children.Add(open);
             }
             p.Children.Add(Ui.Header("Compositing"));
             p.Children.Add(AnimRow(clip, Prop.Opacity, "Opacity %", 100, 0, 100, 1, 0, slider: true));

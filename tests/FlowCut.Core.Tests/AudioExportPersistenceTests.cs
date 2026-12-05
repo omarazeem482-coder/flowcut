@@ -106,7 +106,7 @@ public class ExportTests
         s.AddToTimeline(a.Id);
         var sink = new CountingSink();
         using var cts = new CancellationTokenSource();
-        var progress = new Progress<ExportProgress>(_ => cts.Cancel());
+        var progress = new Progress<ExportProgress>(_ => { try { cts.Cancel(); } catch (ObjectDisposedException) { } }); // late reports can arrive after the test ends
         cts.CancelAfter(50);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ExportJob.RunAsync(s.Snapshot(), new ExportSettings { Width = 64, Height = 36 }, new SolidFrameSource(_ => 0), new CpuCompositor(), sink, progress, cts.Token));

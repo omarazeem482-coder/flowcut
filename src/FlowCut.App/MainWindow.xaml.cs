@@ -237,6 +237,12 @@ public sealed partial class MainWindow : Window
             SyncAspectBox();
         }
         if ((c & SessionChange.History) != 0) RefreshHistory();
+        if ((c & SessionChange.Structure) != 0)
+        {
+            var comp = _session.ActiveCompId is Guid _ ? _session.Sequence : null;
+            CompBar.IsOpen = comp != null;
+            if (comp != null) { CompBar.Title = "Editing precomp"; CompBar.Message = comp.Name; }
+        }
         if ((c & SessionChange.Selection) != 0 || ((c & SessionChange.Structure) != 0 && !_fromInspector)) BuildInspector();
     }
 
@@ -521,6 +527,7 @@ public sealed partial class MainWindow : Window
     }
 
     private void ProMode_Click(object sender, RoutedEventArgs e) => SetProMode(ProModeItem.IsChecked);
+    private void CloseComp_Click(object sender, RoutedEventArgs e) => _session.CloseComp();
     private void GpuPreview_Click(object sender, RoutedEventArgs e)
     {
         _settings.GpuPreview = GpuPreviewItem.IsChecked;

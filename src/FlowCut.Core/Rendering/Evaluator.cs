@@ -8,7 +8,7 @@ public static class Easing
     public static double Apply(EasingKind k, double u) => Animation.Ease(k, u);
 }
 
-public enum LayerKind { Media, Solid, Text, Shape, Particles, Adjustment }
+public enum LayerKind { Media, Solid, Text, Shape, Particles, Adjustment, Precomp }
 
 /// <summary>Normalised rectangle (0..1 of the canvas).</summary>
 public readonly record struct NRect(double X, double Y, double W, double H)
@@ -149,6 +149,12 @@ public static class FrameEvaluator
             case ClipKind.Shape: kind = LayerKind.Shape; cw = W; ch = H; break;
             case ClipKind.Particles: kind = LayerKind.Particles; cw = W; ch = H; break;
             case ClipKind.Adjustment: kind = LayerKind.Adjustment; cw = W; ch = H; break;
+            case ClipKind.Null: return null; // invisible: only moves its children
+            case ClipKind.Precomp:
+                if (c.CompId == null) return null;
+                kind = LayerKind.Precomp; cw = W; ch = H; // compositions share the canvas size
+                src = Math.Max(0, c.SourceTimeAt(t));
+                break;
             default: kind = LayerKind.Solid; cw = W; ch = H; break;
         }
 
@@ -183,6 +189,7 @@ public static class FrameEvaluator
             .Then(Affine.Rotate(rot))
             .Then(Affine.ScaleBy(fit * scale * scaleXOnly, fit * scale))
             .Then(Affine.Translate(-ax * cw, -ay * ch));
+        if (c.ParentId != null) M = ParentDelta(seq, c, t, 0).Then(M);
 
         uint solid = 0xFF000000;
         if (kind == LayerKind.Solid) solid = ParseColor(c.SolidColor ?? "#000000");
@@ -192,6 +199,21 @@ public static class FrameEvaluator
             Kind = kind, Clip = c, Media = m, SourceTime = src, LocalTime = lt, Opacity = opacity, Blend = c.Blend,
             ContentW = cw, ContentH = ch, Transform = M, SolidArgb = solid, Effects = effects, Masks = c.Masks, TrackIndex = index,
         };
+    }
+
+    /// <summary>
+    /// How a child's parent chain has moved since the link was made: parent pose now ∘ parent pose at link time⁻¹,
+    /// composed up the chain (a null can have its own parent).
+    /// </summary>
+    public static Affine ParentDelta(Sequence seq, Clip child, long t, int depth)
+    {
+        if (child.ParentId is not Guid pid || depth > 16 || seq.Find(pid) is not (Track, Clip p)) return Affine.Identity;
+        long lt = Math.Clamp(t - p.Start, 0, Math.Max(0, p.Duration - 1));
+        Affine Pose(double x, double y, double rot, double scale) =>
+            Affine.Translate(seq.Width / 2.0 + x, seq.Height / 2.0 + y).Then(Affine.Rotate(rot)).Then(Affine.ScaleBy(scale, scale));
+        var now = Pose(Animation.Value(p, Prop.X, lt), Animation.Value(p, Prop.Y, lt), Animation.Value(p, Prop.Rotation, lt), Animation.Value(p, Prop.Scale, lt));
+        var rest = Pose(child.ParentRestX, child.ParentRestY, child.ParentRestRotation, child.ParentRestScale);
+        return ParentDelta(seq, p, t, depth + 1).Then(now).Then(rest.Invert());
     }
 
     public static uint ParseColor(string hex)

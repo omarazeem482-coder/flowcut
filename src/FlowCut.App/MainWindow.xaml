@@ -232,7 +232,18 @@
 
         <!-- ============================ Timeline ============================ -->
         <Border Grid.Row="3" Style="{StaticResource PanelStyle}" Margin="8,0,8,8">
-            <views:TimelineView x:Name="Timeline" />
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <InfoBar x:Name="CompBar" IsOpen="False" IsClosable="False" Severity="Informational" Margin="6,6,6,0">
+                    <InfoBar.ActionButton>
+                        <Button Content="Back to main timeline" Click="CloseComp_Click" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <views:TimelineView x:Name="Timeline" Grid.Row="1" />
+            </Grid>
         </Border>
     </Grid>
 </Window>

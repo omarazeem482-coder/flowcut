@@ -115,6 +115,12 @@ public sealed partial class TimelineView : UserControl
         _canvas.Draw += OnDraw;
         _canvas.CreateResources += (_, _) => _bitmaps.Clear();
         _canvas.PointerPressed += OnPressed;
+        _canvas.DoubleTapped += (_, e) =>
+        {
+            if (_s == null) return;
+            var (_, _, clip, _) = Hit(e.GetPosition(_canvas));
+            if (clip is { Kind: ClipKind.Precomp, CompId: Guid id }) { _s.OpenComp(id); e.Handled = true; }
+        };
         _canvas.PointerMoved += OnMoved;
         _canvas.PointerReleased += OnReleased;
         _canvas.PointerCaptureLost += (_, _) => EndDrag(commit: true);
@@ -410,6 +416,8 @@ public sealed partial class TimelineView : UserControl
             ClipKind.Solid => C(0xFF5A5A6E),
             ClipKind.Adjustment => C(0xFF1F8F8A),
             ClipKind.Particles => C(0xFFD4537E),
+            ClipKind.Null => C(0xFF4A4F63),
+            ClipKind.Precomp => C(0xFF3E7A4F),
             _ => KindColor(kind),
         };
         if (item?.Status == "Missing") baseCol = C(0xFF6A6A6A);
@@ -730,6 +738,11 @@ public sealed partial class TimelineView : UserControl
             }
             menu.Items.Add(sub);
             if (clip.TransitionIn != null) Add("Remove transition", () => s.SetTransition(clip.Id, null));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("Precompose clip", () => s.Precompose(new[] { clip.Id }));
+            Add("Precompose everything here", () =>
+                s.Precompose(s.Sequence.Tracks.Where(x => x.Kind == TrackKind.Video).SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));
+            if (clip.Kind == ClipKind.Precomp && clip.CompId is Guid cid) Add("Open precomp", () => s.OpenComp(cid));
         }
         menu.ShowAt(_canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = p });
     }

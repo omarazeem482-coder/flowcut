@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using FlowCut.Core.Model;
 using FlowCut.Core.Rendering;
 using Microsoft.Graphics.Canvas;
@@ -99,10 +100,17 @@ public sealed class GpuCompositor : ICompositor, IDisposable
             if (cpuEffects.Count > 0) src = EffectEngine.Apply(src.Copy(), cpuEffects, perPx, lay, ctx);
             if (lay.Masks.Count > 0) { if (!prepared || cpuEffects.Count == 0) src = src.Copy(); CpuCompositor.BakeMasks(src, lay, perPx); }
 
-            var bmp = Upload(src, cacheable: !prepared && l.Kind != LayerKind.Media);
-            seen.Add(src);
             var m = CpuCompositor.PixelTransform(lay, src, k);
             var mat = new Matrix3x2((float)m.A, (float)m.B, (float)m.C, (float)m.D, (float)m.Tx, (float)m.Ty);
+            if (l.Kind == LayerKind.Solid && !prepared)
+            {
+                // A colour solid is a filled rectangle with crisp, anti-aliased edges.
+                var col = ToColor(l.SolidArgb); var sw0 = src.Width; var sh0 = src.Height;
+                DrawLayer(ds2 => { ds2.Transform = mat; ds2.FillRectangle(0, 0, sw0, sh0, col); ds2.Transform = Matrix3x2.Identity; }, lay, clip, blur * k);
+                continue;
+            }
+            var bmp = Upload(src, cacheable: !prepared && l.Kind != LayerKind.Media);
+            seen.Add(src);
             bool smooth = Math.Abs(m.ScaleFactor - 1) > 1e-3 || !m.IsAxisAligned;
             DrawLayer(ds2 =>
             {
@@ -117,7 +125,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
         _readback ??= new byte[W * H * 4];
         if (_readback.Length != W * H * 4) _readback = new byte[W * H * 4];
-        _accum.GetPixelBytes(_readback);
+        _accum.GetPixelBytes(_readback.AsBuffer());
         Buffer.BlockCopy(_readback, 0, target.Data, 0, W * H * 4); // background is opaque, so premultiplied == straight
     }
 

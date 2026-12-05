@@ -15,7 +15,7 @@ public static class ExportDialog
 {
     public static async Task ShowAsync(Window window, XamlRoot root, EditorSession session, ITextRasterizer? text = null)
     {
-        var seq = session.Sequence;
+        var seq = session.Root;
         if (seq.Duration <= 0) { await Simple(root, "Nothing to export", "Add some clips to the timeline first."); return; }
 
         IReadOnlyList<EncoderInfo> encoders;
@@ -138,7 +138,7 @@ public static class ExportDialog
         bool finished = false;
         dlg.Closing += (_, e) => { if (!finished) cts.Cancel(); };
 
-        var snap = session.Snapshot();
+        var snap = session.Snapshot(root: true);
         var progress = new Progress<ExportProgress>(p =>
         {
             bar.Value = p.Fraction;

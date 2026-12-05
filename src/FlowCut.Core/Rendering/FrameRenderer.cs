@@ -33,17 +33,32 @@ public sealed class FrameRenderer
         var layers = FrameEvaluator.Evaluate(seq, snap.FindMedia, t);
         double k = width / (double)seq.Width;
         var ctx = new CompositeContext(seq.Width, seq.Height, Flicks.ToSeconds(t), Transparent);
-        _compositor.Composite(canvas, layers, l => FrameFor(l, width, height, k), seq.BackgroundArgb(), ctx);
+        _compositor.Composite(canvas, layers, l => FrameFor(l, width, height, k, snap), seq.BackgroundArgb(), ctx);
         canvas.Time = t;
         canvas.IsOpaque = !Transparent;
         return canvas;
     }
 
-    private BgraFrame? FrameFor(Layer l, int width, int height, double k)
+    [ThreadStatic] private static int _nesting;
+
+    private BgraFrame? FrameFor(Layer l, int width, int height, double k, RenderSnapshot snap)
     {
         var c = l.Clip;
         switch (l.Kind)
         {
+            case LayerKind.Precomp:
+                // A nested composition renders like its own little timeline, on a transparent canvas.
+                if (c?.CompId is not Guid id || snap.FindComp(id) is not { } comp || _nesting > 8) return null;
+                _nesting++;
+                try
+                {
+                    var inner = new FrameRenderer(_source, _compositor, _text) { Transparent = true };
+                    var sub = snap with { Sequence = comp };
+                    var f = inner.Render(sub, Math.Min(l.SourceTime, Math.Max(0, comp.Duration - 1)), width, height);
+                    f.IsOpaque = false;
+                    return f;
+                }
+                finally { _nesting--; }
             case LayerKind.Media:
                 // Decode at roughly the size it will be shown, so ½ and ¼ previews decode less.
                 double shown = Math.Max(0.05, l.Transform.ScaleFactor * k);
@@ -68,6 +83,11 @@ public sealed class FrameRenderer
         foreach (var tr in snap.Sequence.Tracks)
             foreach (var c in tr.Clips)
                 if (c.Start - lookaround <= t && t < c.End + lookaround) set.Add(c.Id);
+        // Clips inside compositions keep their decoders while any precomp could show them.
+        if (set.Count > 0)
+            foreach (var comp in snap.Comps.Values)
+                foreach (var tr in comp.Tracks)
+                    foreach (var c in tr.Clips) set.Add(c.Id);
         return set;
     }
 }

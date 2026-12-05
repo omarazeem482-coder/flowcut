@@ -24,7 +24,12 @@ public sealed class EditorSession
     }
 
     public Project Project { get; private set; }
-    public Sequence Sequence => Project.Sequence;
+    /// <summary>The project's main sequence (holds every composition).</summary>
+    public Sequence Root => Project.Sequence;
+    /// <summary>The composition being edited, or null for the main sequence.</summary>
+    public Guid? ActiveCompId { get; private set; }
+    /// <summary>The sequence shown in the timeline: the main one, or an opened precomp.</summary>
+    public Sequence Sequence => ActiveCompId is Guid id && Root.FindComp(id) is { } c ? c : Root;
     public CommandHistory History { get; } = new();
     public string? FilePath { get; set; }
     public long Playhead { get; private set; }
@@ -33,7 +38,7 @@ public sealed class EditorSession
 
     public event EventHandler<SessionChange>? Changed;
 
-    public TimelineEditor Editor => new(Project.Sequence, Project.FindMedia);
+    public TimelineEditor Editor => new(Sequence, Project.FindMedia);
     public (Track Track, Clip Clip)? Selected => SelectedClipId is Guid id ? Sequence.Find(id) : null;
 
     // ------------------------------------------------------------------ core plumbing
@@ -41,13 +46,13 @@ public sealed class EditorSession
     /// <summary>Runs an edit as one undoable step. The op returns false to cancel without a history entry.</summary>
     public bool Execute(string label, Func<TimelineEditor, Sequence, bool> op, string? mergeKey = null)
     {
-        var before = Sequence.Clone();
+        var before = Root.Clone();
         bool ok;
         try { ok = op(Editor, Sequence); }
         catch { Project.Sequence = before; throw; }
         if (!ok) { Project.Sequence = before; return false; }
         EnforceMagnetic();
-        History.Push(new HistoryEntry(label, before, Sequence.Clone(), mergeKey));
+        History.Push(new HistoryEntry(label, before, Root.Clone(), mergeKey));
         Project.Modified = DateTime.UtcNow;
         if (SelectedClipId is Guid id && Sequence.Find(id) == null) SelectedClipId = null;
         Raise(SessionChange.Structure | SessionChange.Selection);
@@ -75,6 +80,7 @@ public sealed class EditorSession
     private void Restore(Sequence s)
     {
         Project.Sequence = s.Clone();
+        if (ActiveCompId is Guid ac && Root.FindComp(ac) == null) ActiveCompId = null;
         if (SelectedClipId is Guid id && Sequence.Find(id) == null) SelectedClipId = null;
         Raise(SessionChange.Structure | SessionChange.Selection | SessionChange.Canvas);
     }
@@ -89,6 +95,7 @@ public sealed class EditorSession
     public void Load(Project p, string? path)
     {
         Project = p;
+        ActiveCompId = null;
         FilePath = path;
         Playhead = 0;
         SelectedClipId = null;
@@ -98,7 +105,11 @@ public sealed class EditorSession
     }
 
     /// <summary>A deep copy that render, preview and export workers can read without locking.</summary>
-    public RenderSnapshot Snapshot() => new(Sequence.Clone(), Project.Media.ToDictionary(m => m.Id, m => m.Clone()));
+    /// <param name="root">Snapshot the main sequence even while a precomp is open (export).</param>
+    public RenderSnapshot Snapshot(bool root = false) => new((root ? Root : Sequence).Clone(), Project.Media.ToDictionary(m => m.Id, m => m.Clone()))
+    {
+        Comps = Root.Compositions.ToDictionary(c => c.Id, c => c.Clone()),
+    };
 
     // ------------------------------------------------------------------ playhead and selection
 
@@ -266,7 +277,12 @@ public sealed class EditorSession
         Execute(label, (_, seq) => { var t = seq.FindTrack(trackId); if (t == null) return false; change(t); return true; });
 
     public bool SetCanvas(int width, int height) =>
-        Execute("Canvas size", (_, seq) => { seq.Width = Math.Clamp(width / 2 * 2, 16, 8192); seq.Height = Math.Clamp(height / 2 * 2, 16, 8192); return true; });
+        Execute("Canvas size", (_, _) =>
+        {
+            // Compositions share the canvas size so precomps line up.
+            foreach (var sq in Root.Compositions.Prepend(Root)) { sq.Width = Math.Clamp(width / 2 * 2, 16, 8192); sq.Height = Math.Clamp(height / 2 * 2, 16, 8192); }
+            return true;
+        });
 
     public bool SetFrameRate(FrameRate r) =>
         Execute("Frame rate", (_, seq) =>
@@ -291,7 +307,7 @@ public sealed class EditorSession
             var c = new Clip
             {
                 Kind = kind, Start = start, Duration = Math.Max(seq.Rate.FrameDuration, duration ?? 5 * Flicks.PerSecond),
-                Name = kind switch { ClipKind.Text => "Text", ClipKind.Shape => "Shape", ClipKind.Solid => "Colour", ClipKind.Adjustment => "Adjustment", _ => "Particles" },
+                Name = kind switch { ClipKind.Text => "Text", ClipKind.Shape => "Shape", ClipKind.Solid => "Colour", ClipKind.Adjustment => "Adjustment", ClipKind.Null => "Null", _ => "Particles" },
             };
             switch (kind)
             {
@@ -519,6 +535,90 @@ public sealed class EditorSession
 
     public bool SetMagnetic(bool on) => Execute(on ? "Magnetic timeline on" : "Magnetic timeline off", (_, seq) => { seq.Magnetic = on; return true; });
 
+    // ------------------------------------------------------------------ parenting and precomps
+
+    /// <summary>Links a clip to a parent (null object or any layer). Pass null to unlink. Refuses loops.</summary>
+    public bool SetParent(Guid childId, Guid? parentId) => Execute(parentId == null ? "Unparent" : "Parent", (_, seq) =>
+    {
+        if (seq.Find(childId) is not (Track, Clip child)) return false;
+        if (parentId is not Guid pid) { if (child.ParentId == null) return false; child.ParentId = null; return true; }
+        if (pid == childId || seq.Find(pid) is not (Track, Clip parent)) return false;
+        for (var p = parent; p.ParentId is Guid up; ) // no cycles
+        {
+            if (up == childId) return false;
+            if (seq.Find(up) is not (Track, Clip next)) break;
+            p = next;
+        }
+        long lt = Math.Clamp(Playhead - parent.Start, 0, Math.Max(0, parent.Duration - 1));
+        child.ParentId = pid;
+        child.ParentRestX = Animation.Value(parent, Prop.X, lt);
+        child.ParentRestY = Animation.Value(parent, Prop.Y, lt);
+        child.ParentRestRotation = Animation.Value(parent, Prop.Rotation, lt);
+        child.ParentRestScale = Animation.Value(parent, Prop.Scale, lt);
+        return true;
+    });
+
+    /// <summary>
+    /// Moves the given video clips into a new composition and puts one precomp clip in their place
+    /// (on the lowest of their tracks). Returns the precomp clip.
+    /// </summary>
+    public Clip? Precompose(IReadOnlyCollection<Guid> clipIds, string? name = null)
+    {
+        Clip? made = null;
+        Execute("Precompose", (ed, seq) =>
+        {
+            var found = clipIds.Select(id => seq.Find(id)).Where(f => f is (Track { Kind: TrackKind.Video }, Clip)).Select(f => f!.Value).ToList();
+            if (found.Count == 0) return false;
+            long from = found.Min(f => f.Clip.Start), to = found.Max(f => f.Clip.End);
+            var comp = new Sequence
+            {
+                Name = name ?? $"Precomp {Root.Compositions.Count + 1}", Width = seq.Width, Height = seq.Height, Rate = seq.Rate,
+                Background = seq.Background, Magnetic = false,
+            };
+            var order = seq.Tracks.Where(t => found.Any(f => f.Track == t)).ToList(); // bottom → top, like the timeline
+            foreach (var tr in order)
+            {
+                var nt = new Track { Kind = TrackKind.Video, Name = tr.Name };
+                foreach (var (t, c) in found.Where(f => f.Track == tr).OrderBy(f => f.Clip.Start))
+                {
+                    var moved = c.Clone();
+                    moved.Start -= from;
+                    if (moved.ParentId is Guid p && !found.Any(f => f.Clip.Id == p)) moved.ParentId = null; // parent stayed outside
+                    nt.Clips.Add(moved);
+                    t.Clips.Remove(c);
+                }
+                comp.Tracks.Add(nt);
+            }
+            Root.Compositions.Add(comp);
+            var host = order[0];
+            made = new Clip { Kind = ClipKind.Precomp, CompId = comp.Id, Name = comp.Name, Start = from, Duration = to - from };
+            return ed.Insert(host, made, ripple: false);
+        });
+        if (made != null) Select(made.Id);
+        return made;
+    }
+
+    /// <summary>Opens a composition in the timeline (double-click a precomp).</summary>
+    public bool OpenComp(Guid compId)
+    {
+        if (Root.FindComp(compId) == null) return false;
+        ActiveCompId = compId;
+        SelectedClipId = null;
+        Playhead = 0;
+        Raise(SessionChange.All);
+        return true;
+    }
+
+    /// <summary>Back to the main sequence.</summary>
+    public void CloseComp()
+    {
+        if (ActiveCompId == null) return;
+        ActiveCompId = null;
+        SelectedClipId = null;
+        Playhead = 0;
+        Raise(SessionChange.All);
+    }
+
     // ------------------------------------------------------------------ batch tools (Phase 3)
 
     /// <summary>Adds caption text clips on one new track as a single undo step.</summary>
@@ -568,4 +668,7 @@ public sealed class EditorSession
 public sealed record RenderSnapshot(Sequence Sequence, IReadOnlyDictionary<Guid, MediaAsset> Media)
 {
     public MediaAsset? FindMedia(Guid id) => Media.TryGetValue(id, out var m) ? m : null;
+    /// <summary>Nested compositions, for precomp layers.</summary>
+    public IReadOnlyDictionary<Guid, Sequence> Comps { get; init; } = new Dictionary<Guid, Sequence>();
+    public Sequence? FindComp(Guid id) => Comps.TryGetValue(id, out var c) ? c : null;
 }

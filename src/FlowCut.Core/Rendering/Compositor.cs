@@ -193,6 +193,10 @@ public sealed class CpuCompositor : ICompositor
         double cxC = W / 2.0, cyC = H / 2.0;
         double? circleR = l.RevealCircle * diag;
         double dissolve = l.Dissolve ?? -1;
+        // Solid colours are tiny swatches: use the colour directly and anti-alias the edges in target pixels.
+        bool solid = l.Kind == LayerKind.Solid;
+        double pxScale = Math.Max(1e-6, M.ScaleFactor);
+        float sb0 = s.Data[0], sg0 = s.Data[1], sr0 = s.Data[2], sa0 = s.Data[3] / 255f;
 
         Parallel.For(y0, y1, y =>
         {
@@ -202,7 +206,13 @@ public sealed class CpuCompositor : ICompositor
                 var (sx, sy) = inv.Apply(x + 0.5, y + 0.5);
                 sx -= 0.5; sy -= 0.5;
                 if (sx < -1 || sy < -1 || sx > s.Width || sy > s.Height) continue;
-                Sample(s, sx, sy, out float b, out float g, out float r, out float a);
+                float b, g, r, a;
+                if (solid)
+                {
+                    double ex = Math.Min(sx + 0.5, s.Width - (sx + 0.5)) * pxScale + 0.5, ey = Math.Min(sy + 0.5, s.Height - (sy + 0.5)) * pxScale + 0.5;
+                    b = sb0; g = sg0; r = sr0; a = sa0 * (float)(Math.Clamp(ex, 0, 1) * Math.Clamp(ey, 0, 1));
+                }
+                else Sample(s, sx, sy, out b, out g, out r, out a);
                 if (a <= 0.0005f) continue;
                 float cov = 1;
                 if (masks.Count > 0) cov *= MaskCoverage(masks, (sx + 0.5) / s.Width, (sy + 0.5) / s.Height, s.Width, s.Height, maskPxToSrc);
