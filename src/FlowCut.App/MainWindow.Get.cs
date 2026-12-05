@@ -536,6 +536,8 @@ public sealed partial class MainWindow
         var every = Ui.Combo(new[] { (1, "Every beat"), (2, "Every 2 beats"), (4, "Every bar (4)") }, 2);
         body.Children.Add(Ui.Row("Cut", every));
         body.Children.Add(ToolButton("Cut main track to the selected music's beat", () => _ = BeatCuts(Ui.Selected<int>(every))));
+        body.Children.Add(ToolButton("Add beat markers from the selected music", () => _ = BeatCuts(Ui.Selected<int>(every), markersOnly: true),
+            "Marks every beat on the timeline; clips snap to the markers while you edit."));
     }
 
     private Task RemoveSilences(double db, double minSeconds, double keep)
@@ -570,7 +572,7 @@ public sealed partial class MainWindow
         });
     }
 
-    private Task BeatCuts(int every)
+    private Task BeatCuts(int every, bool markersOnly = false)
     {
         if (SelectedMedia("Select the music clip on the timeline first.", audio: true) is not (Track _, Clip c, MediaAsset m)) return Task.CompletedTask;
         return RunJob("Beat sync", async ct =>
@@ -579,6 +581,11 @@ public sealed partial class MainWindow
             var (beats, bpm) = BeatDetector.Detect(env, 100);
             if (beats.Count < 2) return "Couldn't find a clear beat in this music.";
             var times = beats.Where((_, i) => i % Math.Max(1, every) == 0).Select(b => c.Start + (long)(Flicks.FromSeconds(b) / Math.Max(0.01, c.Speed))).ToList();
+            if (markersOnly)
+            {
+                int m = _session.AddMarkers(times, "Beat", "#FF4D8D");
+                return $"About {bpm:0} BPM. Added {m} beat marker{(m == 1 ? "" : "s")}. Clips snap to them; Shift+M jumps to the next one.";
+            }
             int n = _session.SplitAtTimes(times);
             return $"About {bpm:0} BPM. Made {n} cut{(n == 1 ? "" : "s")} on the main track — delete or swap the pieces to edit on the beat.";
         });

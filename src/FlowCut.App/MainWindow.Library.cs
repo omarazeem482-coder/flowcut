@@ -1,3 +1,4 @@
+using FlowCut.App.Services;
 using FlowCut.App.Views;
 using FlowCut.Core.Model;
 using FlowCut.Core.Time;
@@ -208,6 +209,18 @@ public sealed partial class MainWindow
 
     private void BuildElementsLibrary(StackPanel p)
     {
+        p.Children.Add(Ui.Header("Sound effects"));
+        p.Children.Add(Note("Click to drop a sound at the playhead. Made by FlowCut — free to use anywhere."));
+        var sfx = TileGrid();
+        foreach (var (sid, sname, shint) in FlowCut.Core.Audio.SoundEffects.All)
+            AddTile(sfx, "🔊 " + sname, shint, async () =>
+            {
+                var path = await Task.Run(() => FlowCut.Core.Audio.SoundEffects.Ensure(Path.Combine(AppPaths.Root, "Sound effects"), sid));
+                var items = await _library.ImportAsync(new[] { path });
+                if (items.FirstOrDefault() is { } it) _session.AddToTimeline(it.Asset.Id, _session.Playhead);
+            });
+        p.Children.Add(sfx);
+
         long sec = Flicks.PerSecond;
         p.Children.Add(Ui.Header("Shapes"));
         var shapes = TileGrid();

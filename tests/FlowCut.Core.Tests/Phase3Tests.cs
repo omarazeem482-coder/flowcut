@@ -309,3 +309,23 @@ public class FontTests
         Assert.Null(FlowCut.Core.Text.FontNames.Parse(new byte[] { 1, 2, 3 }));
     }
 }
+
+public class SoundEffectTests
+{
+    [Fact]
+    public void AllEffects_AreAudibleNormalisedAndDeterministic()
+    {
+        foreach (var (id, _, _) in FlowCut.Core.Audio.SoundEffects.All)
+        {
+            var a = FlowCut.Core.Audio.SoundEffects.Generate(id);
+            Assert.True(a.Length > 1000, id);
+            Assert.InRange(a.Max(Math.Abs), 0.85f, 0.9f);
+            Assert.All(a, v => Assert.False(float.IsNaN(v)));
+            Assert.Equal(a, FlowCut.Core.Audio.SoundEffects.Generate(id));
+        }
+        var dir = Path.Combine(Path.GetTempPath(), "fc-sfx-" + Guid.NewGuid().ToString("N"));
+        var path = FlowCut.Core.Audio.SoundEffects.Ensure(dir, "pop");
+        Assert.Equal(44 + FlowCut.Core.Audio.SoundEffects.Generate("pop").Length * 4, new FileInfo(path).Length);
+        Directory.Delete(dir, true);
+    }
+}

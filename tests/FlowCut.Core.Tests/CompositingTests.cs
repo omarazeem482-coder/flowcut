@@ -199,3 +199,27 @@ public class PathMaskAndMatteTests
         Assert.Equal(0xFFFF0000u, f.GetPixel(5, 20));   // white = full
     }
 }
+
+public class MarkerTests
+{
+    [Fact]
+    public void Markers_AddSnapJumpUndoAndSave()
+    {
+        var s = Session(Video(10));
+        s.AddToTimeline(s.Project.Media[0].Id);
+        s.SetPlayhead(S(2));
+        Assert.NotNull(s.AddMarker());
+        Assert.Null(s.AddMarker()); // one per time
+        Assert.Equal(3, s.AddMarkers(new[] { S(4), S(6), S(8), S(2) }, "Beat", "#FF4D8D"));
+        Assert.Equal(4, s.Sequence.Markers.Count);
+        Assert.Contains(S(6), s.Editor.SnapPoints(0, null));
+        s.SetPlayhead(S(4.5));
+        Assert.True(s.JumpToMarker(1)); Assert.Equal(S(6), s.Playhead);
+        Assert.True(s.JumpToMarker(-1)); Assert.Equal(S(4), s.Playhead);
+        var back = Persistence.ProjectSerializer.Deserialize(Persistence.ProjectSerializer.Serialize(s.Project));
+        Assert.Equal(4, back.Sequence.Markers.Count);
+        Assert.Equal("Beat", back.Sequence.Markers[1].Label);
+        s.Undo();
+        Assert.Single(s.Sequence.Markers);
+    }
+}

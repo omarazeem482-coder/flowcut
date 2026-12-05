@@ -475,6 +475,9 @@ public sealed partial class MainWindow : Window
             case "ZoomFit": Timeline.ZoomToFit(); break;
             case "AddTransition": AddTransition_Click(this, new RoutedEventArgs()); break;
             case "CloseGap": _session.CloseGapAtPlayhead(); break;
+            case "AddMarker": _session.AddMarker(); break;
+            case "NextMarker": _session.JumpToMarker(1); break;
+            case "PrevMarker": _session.JumpToMarker(-1); break;
         }
     }
 

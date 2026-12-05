@@ -187,6 +187,12 @@ public sealed class Track
     }
 }
 
+/// <summary>A point on the timeline: a note, or a beat from beat detection.</summary>
+public sealed record Marker(long Time, string Label = "", string Color = "#FFC83D")
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+}
+
 public sealed class Sequence
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -199,6 +205,8 @@ public sealed class Sequence
     /// <summary>When on, the main video track never holds gaps (CapCut behaviour).</summary>
     public bool Magnetic { get; set; } = true;
     public List<Track> Tracks { get; set; } = new();
+    /// <summary>Timeline markers (notes, beats). Clips snap to them.</summary>
+    public List<Marker> Markers { get; set; } = new();
     /// <summary>Nested compositions (precomps). Kept in the main sequence only, as a flat list.</summary>
     public List<Sequence> Compositions { get; set; } = new();
 
@@ -230,6 +238,7 @@ public sealed class Sequence
         var s = (Sequence)MemberwiseClone();
         s.Tracks = Tracks.Select(t => t.Clone()).ToList();
         s.Compositions = Compositions.Select(c => c.Clone()).ToList();
+        s.Markers = Markers.Select(m => m with { }).ToList();
         return s;
     }
 

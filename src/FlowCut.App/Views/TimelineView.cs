@@ -358,6 +358,18 @@ public sealed partial class TimelineView : UserControl
         ds.FillRectangle(0, 0, HeaderW, RulerH, headBg);
         ds.DrawText(Timecode.Format(_s.Playhead, seq.Rate), 10, 6, text, new CanvasTextFormat { FontSize = 12, FontFamily = "Cascadia Mono, Consolas" });
 
+        // ---- markers
+        foreach (var mk in seq.Markers)
+        {
+            float mx = XOf(mk.Time);
+            if (mx < HeaderW || mx > W) continue;
+            var mc = C(FlowCut.Core.Rendering.FrameEvaluator.ParseColor(mk.Color));
+            using (var tri = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePolygon(ds, new[] { new Vector2(mx - 5, RulerH - 10), new Vector2(mx + 5, RulerH - 10), new Vector2(mx, RulerH - 2) }))
+                ds.FillGeometry(tri, mc);
+            ds.DrawLine(mx, RulerH, mx, H, Color.FromArgb(70, mc.R, mc.G, mc.B), 1);
+            if (mk.Label.Length > 0 && mk.Label != "Beat") ds.DrawText(mk.Label, mx + 6, 2, mc, small);
+        }
+
         // ---- snap guide, blade hover, playhead
         if (_snapLine is long sl) { float x = XOf(sl); ds.DrawLine(x, RulerH, x, H, C(0xFFFFC83D), 1); }
         if (Tool == TimelineTool.Blade && _hover.X > HeaderW && _hover.Y > RulerH && RowAt(_hover.Y) is Row br)
@@ -565,6 +577,7 @@ public sealed partial class TimelineView : UserControl
         if (pt.Properties.IsRightButtonPressed)
         {
             if (clip != null) { _s.Select(clip.Id); ShowClipMenu(clip, p); }
+            else if (zone == Zone.Ruler) ShowMarkerMenu(p);
             return;
         }
         if (!pt.Properties.IsLeftButtonPressed) return;
@@ -745,6 +758,19 @@ public sealed partial class TimelineView : UserControl
                 s.Precompose(s.Sequence.Tracks.Where(x => x.Kind == TrackKind.Video).SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));
             if (clip.Kind == ClipKind.Precomp && clip.CompId is Guid cid) Add("Open precomp", () => s.OpenComp(cid));
         }
+        menu.ShowAt(_canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = p });
+    }
+
+    private void ShowMarkerMenu(Point p)
+    {
+        var s = _s!;
+        long t = s.Sequence.Rate.Snap(TimeAt(p.X));
+        var menu = new MenuFlyout();
+        void Add(string text, Action a) { var i = new MenuFlyoutItem { Text = text }; i.Click += (_, _) => a(); menu.Items.Add(i); }
+        Add("Add marker here (M at the playhead)", () => s.AddMarker(t));
+        var near = s.Sequence.Markers.OrderBy(m => Math.Abs(m.Time - t)).FirstOrDefault();
+        if (near != null && Math.Abs(XOf(near.Time) - p.X) < 12) Add("Remove this marker", () => s.RemoveMarker(near.Id));
+        if (s.Sequence.Markers.Count > 0) Add($"Clear all markers ({s.Sequence.Markers.Count})", () => s.ClearMarkers());
         menu.ShowAt(_canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = p });
     }
 

@@ -560,6 +560,52 @@ public sealed class EditorSession
         return true;
     }, "expr:" + clipId + prop);
 
+    // ------------------------------------------------------------------ markers
+
+    public Marker? AddMarker(long? at = null, string label = "", string color = "#FFC83D")
+    {
+        Marker? m = null;
+        Execute("Add marker", (_, seq) =>
+        {
+            long t = seq.Rate.Snap(Math.Max(0, at ?? Playhead));
+            if (seq.Markers.Any(x => x.Time == t)) return false;
+            seq.Markers.Add(m = new Marker(t, label, color));
+            seq.Markers.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return true;
+        });
+        return m;
+    }
+
+    /// <summary>Adds many markers at once (beat detection) as one undo step; skips times that already have one.</summary>
+    public int AddMarkers(IEnumerable<long> times, string label, string color)
+    {
+        int n = 0;
+        Execute("Add beat markers", (_, seq) =>
+        {
+            var have = seq.Markers.Select(x => x.Time).ToHashSet();
+            foreach (var t0 in times)
+            {
+                long t = seq.Rate.Snap(Math.Max(0, t0));
+                if (have.Add(t)) { seq.Markers.Add(new Marker(t, label, color)); n++; }
+            }
+            seq.Markers.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return n > 0;
+        });
+        return n;
+    }
+
+    public bool RemoveMarker(Guid id) => Execute("Remove marker", (_, seq) => seq.Markers.RemoveAll(m => m.Id == id) > 0);
+    public bool ClearMarkers() => Execute("Clear markers", (_, seq) => { int n = seq.Markers.Count; seq.Markers.Clear(); return n > 0; });
+
+    /// <summary>Jumps the playhead to the next (+1) or previous (−1) marker.</summary>
+    public bool JumpToMarker(int direction)
+    {
+        var m = direction > 0 ? Sequence.Markers.FirstOrDefault(x => x.Time > Playhead) : Sequence.Markers.LastOrDefault(x => x.Time < Playhead);
+        if (m == null) return false;
+        SetPlayhead(m.Time);
+        return true;
+    }
+
     // ------------------------------------------------------------------ parenting and precomps
 
     /// <summary>Links a clip to a parent (null object or any layer). Pass null to unlink. Refuses loops.</summary>

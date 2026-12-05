@@ -352,6 +352,7 @@ public sealed class TimelineEditor
     {
         yield return 0;
         yield return playhead;
+        foreach (var m in _seq.Markers) yield return m.Time;
         foreach (var t in _seq.Tracks)
             foreach (var c in t.Clips)
             {
