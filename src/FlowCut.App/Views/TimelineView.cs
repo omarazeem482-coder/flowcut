@@ -399,11 +399,19 @@ public sealed partial class TimelineView : UserControl
         float x = XOf(c.Start), w = (float)(Flicks.ToSeconds(c.Duration) * _pps);
         float W = (float)_canvas.ActualWidth;
         if (x > W || x + w < HeaderW) return;
-        var item = _lib?.Find(c.MediaId);
+        var item = c.IsGenerated ? null : _lib?.Find(c.MediaId);
         var kind = item?.Asset.Kind ?? MediaKind.Video;
         var rect = new Rect(x + 0.5, r.Y + 3, Math.Max(2, w - 1), r.H - 6);
         bool sel = _s!.SelectedClipId == c.Id;
-        var baseCol = KindColor(kind);
+        var baseCol = c.Kind switch
+        {
+            ClipKind.Text => C(0xFFB05CF0),
+            ClipKind.Shape => C(0xFFE0832F),
+            ClipKind.Solid => C(0xFF5A5A6E),
+            ClipKind.Adjustment => C(0xFF1F8F8A),
+            ClipKind.Particles => C(0xFFD4537E),
+            _ => KindColor(kind),
+        };
         if (item?.Status == "Missing") baseCol = C(0xFF6A6A6A);
         ds.FillRoundedRectangle(rect, 6, 6, baseCol);
         using (ds.CreateLayer(1f, Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreateRoundedRectangle(ds, rect, 6, 6)))
@@ -434,8 +442,11 @@ public sealed partial class TimelineView : UserControl
                 }
             }
             ds.FillRectangle((float)rect.X, (float)rect.Y, (float)rect.Width, 18, Color.FromArgb(70, 0, 0, 0));
-            string name = item?.Name ?? "Missing media";
-            if (Math.Abs(c.Speed - 1) > 1e-6) name += $"  {c.Speed:0.##}×";
+            string name = c.IsGenerated ? (c.Name ?? c.Kind.ToString()) : item?.Name ?? "Missing media";
+            if (Math.Abs(c.Speed - 1) > 1e-6) name += c.Speed == 0 ? "  freeze" : $"  {c.Speed:0.##}×";
+            if (Animation.IsAnimated(c, Prop.Speed)) name += "  ramp";
+            if (c.Reverse) name += "  reversed";
+            if (c.Effects.Count > 0) name += $"  fx{c.Effects.Count}";
             ds.DrawText(name, (float)rect.X + 6, (float)rect.Y + 1, Microsoft.UI.Colors.White, small);
             // Audio fades as ramps
             if (c.FadeIn > 0) ds.DrawLine((float)rect.X, (float)(rect.Y + rect.Height), (float)(rect.X + Flicks.ToSeconds(c.FadeIn) * _pps), (float)rect.Y + 18, Color.FromArgb(200, 255, 255, 255), 1.5f);
@@ -452,6 +463,13 @@ public sealed partial class TimelineView : UserControl
         }
         if (sel)
         {
+            // Keyframe markers along the bottom edge
+            foreach (var kt in c.Keyframes.Values.SelectMany(k => k).Select(k => k.Time).Where(t => t >= 0 && t <= c.Duration).Distinct())
+            {
+                float kx = XOf(c.Start + kt), ky = (float)(rect.Y + rect.Height - 6);
+                using var dia = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePolygon(ds, new[] { new Vector2(kx, ky - 4), new Vector2(kx + 4, ky), new Vector2(kx, ky + 4), new Vector2(kx - 4, ky) });
+                ds.FillGeometry(dia, C(0xFFFFC83D));
+            }
             ds.DrawRoundedRectangle(rect, 6, 6, Microsoft.UI.Colors.White, 2);
             ds.FillRoundedRectangle(new Rect(rect.X, rect.Y, 5, rect.Height), 2, 2, Microsoft.UI.Colors.White);
             ds.FillRoundedRectangle(new Rect(rect.X + rect.Width - 5, rect.Y, 5, rect.Height), 2, 2, Microsoft.UI.Colors.White);

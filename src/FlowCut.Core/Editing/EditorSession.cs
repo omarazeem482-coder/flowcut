@@ -325,6 +325,19 @@ public sealed class EditorSession
             return true;
         }, $"prop:{clipId}:{prop}");
 
+    /// <summary>Sets several properties as one undo step (e.g. dragging a layer sets X and Y).</summary>
+    public bool SetProperties(Guid clipId, string label, params (string Prop, double Value)[] values) =>
+        Execute(label, (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            foreach (var (prop, value) in values)
+            {
+                if (Animation.IsAnimated(c, prop)) Animation.SetKey(c, prop, LocalTime(c), value, seq.Rate.FrameDuration / 2);
+                else Animation.SetBase(c, prop, value);
+            }
+            return true;
+        }, $"props:{clipId}:{label}");
+
     /// <summary>The stopwatch: starts animating a property (first keyframe at the playhead) or stops (keeps the current value).</summary>
     public bool ToggleAnimation(Guid clipId, string prop) =>
         Execute("Animate " + Prop.Label(prop), (_, seq) =>

@@ -35,11 +35,11 @@ public sealed class PreviewPlayer : IDisposable
     private double _rate;          // 0 = paused; negative = reverse (J)
     private bool _settingPlayhead;
 
-    public PreviewPlayer(EditorSession session, DispatcherQueue ui)
+    public PreviewPlayer(EditorSession session, DispatcherQueue ui, ITextRasterizer? text = null)
     {
         _session = session;
         _ui = ui;
-        _renderer = new FrameRenderer(_reader, new CpuCompositor());
+        _renderer = new FrameRenderer(_reader, new CpuCompositor(), text);
         _snap = session.Snapshot();
         session.Changed += OnSessionChanged;
         _thread = new Thread(Worker) { IsBackground = true, Name = "FlowCut preview", Priority = ThreadPriority.AboveNormal };

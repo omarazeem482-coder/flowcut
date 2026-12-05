@@ -36,11 +36,13 @@ public sealed partial class MainWindow : Window
     private readonly ShortcutService _shortcuts = new();
     private readonly RecoveryManager _recovery = new(AppPaths.Root);
     private readonly MediaLibrary _library;
+    private readonly Win2DTextRasterizer _textRasterizer = new();
     private readonly PreviewPlayer _player;
     private readonly DispatcherQueueTimer _autosave;
     private readonly TaskCompletionSource _loaded = new();
     private WriteableBitmap? _previewBitmap;
     private bool _closeConfirmed, _syncingUi, _fromInspector;
+    private int _playheadTicks;
 
     public MainWindow()
     {
@@ -48,16 +50,23 @@ public sealed partial class MainWindow : Window
         ApplyFfmpegDir(_settings.FfmpegDir);
         var dq = DispatcherQueue;
         _library = new MediaLibrary(_session, dq);
-        _player = new PreviewPlayer(_session, dq) { Scale = _settings.PreviewScale };
+        _player = new PreviewPlayer(_session, dq, _textRasterizer) { Scale = _settings.PreviewScale };
 
         SetupWindowChrome();
 
         MediaGrid.ItemsSource = _library.Items;
-        _library.Items.CollectionChanged += (_, _) => BinEmpty.Visibility = _library.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _library.Items.CollectionChanged += (_, _) =>
+        {
+            BinEmpty.Visibility = _library.Items.Count == 0 && _leftTab == "media" ? Visibility.Visible : Visibility.Collapsed;
+            MediaCount.Text = _library.Items.Count == 0 ? "Your media" : $"{_library.Items.Count} file{(_library.Items.Count == 1 ? "" : "s")}";
+        };
         _library.Failed += (name, msg) => ShowMessage($"Couldn't import {name}", msg);
         _library.AssetsChanged += () => _player.RefreshSnapshot();
 
         Timeline.Attach(_session, _library);
+        Graph.Attach(_session);
+        Overlay.Attach(_session);
+        Overlay.EmptyClick += () => _player.TogglePlay();
         Timeline.Snapping = _settings.Snapping;
         Timeline.FilesDropped += async (paths, t, track) => await ImportAndPlaceAsync(paths, t, track);
 
@@ -143,7 +152,9 @@ public sealed partial class MainWindow : Window
         ProModeItem.IsChecked = pro;
         Timeline.ProMode = pro;
         HistoryTab.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
-        if (!pro && RightTabs.SelectedItem == HistoryTab) RightTabs.SelectedItem = InspectorTab;
+        GraphTab.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
+        if (!pro && (RightTabs.SelectedItem == HistoryTab || RightTabs.SelectedItem == GraphTab)) RightTabs.SelectedItem = InspectorTab;
+        if (_session != null) BuildInspector();
         _syncingUi = false;
         Timeline.Invalidate();
     }
@@ -212,7 +223,11 @@ public sealed partial class MainWindow : Window
 
     private void OnSessionChanged(object? sender, SessionChange c)
     {
-        if ((c & SessionChange.Playhead) != 0) TimecodeText.Text = Timecode.Format(_session.Playhead, _session.Sequence.Rate);
+        if ((c & SessionChange.Playhead) != 0)
+        {
+            TimecodeText.Text = Timecode.Format(_session.Playhead, _session.Sequence.Rate);
+            if (!_player.IsPlaying || ++_playheadTicks % 4 == 0) RefreshAnimatedValues();
+        }
         if ((c & (SessionChange.Structure | SessionChange.History | SessionChange.Media)) != 0) UpdateTitle();
         if ((c & (SessionChange.Structure | SessionChange.Canvas)) != 0)
         {
@@ -231,7 +246,7 @@ public sealed partial class MainWindow : Window
         SyncAspectBox();
         RefreshHistory();
         BuildInspector();
-        BinEmpty.Visibility = _library.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        BinEmpty.Visibility = _library.Items.Count == 0 && _leftTab == "media" ? Visibility.Visible : Visibility.Collapsed;
         Timeline.Invalidate();
         _player.RequestFrame();
     }
@@ -500,7 +515,7 @@ public sealed partial class MainWindow : Window
     {
         _player.Pause();
         if (!FfmpegLocator.Available) { await AskForFfmpegAsync(); if (!FfmpegLocator.Available) return; }
-        await ExportDialog.ShowAsync(this, Root.XamlRoot, _session);
+        await ExportDialog.ShowAsync(this, Root.XamlRoot, _session, _textRasterizer);
     }
 
     private void ProMode_Click(object sender, RoutedEventArgs e) => SetProMode(ProModeItem.IsChecked);
@@ -543,9 +558,10 @@ public sealed partial class MainWindow : Window
 
     private void RightTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        bool history = sender.SelectedItem == HistoryTab;
+        bool history = sender.SelectedItem == HistoryTab, graph = sender.SelectedItem == GraphTab;
         HistoryList.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
-        InspectorScroll.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
+        Graph.Visibility = graph ? Visibility.Visible : Visibility.Collapsed;
+        InspectorScroll.Visibility = history || graph ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void HistoryList_ItemClick(object sender, ItemClickEventArgs e)

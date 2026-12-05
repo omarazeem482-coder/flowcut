@@ -3,106 +3,197 @@ using FlowCut.Core.Model;
 using FlowCut.Core.Time;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Windows.Storage.Pickers;
 
 namespace FlowCut.App;
 
-/// <summary>Inspector panel: clip properties when a clip is selected, project settings otherwise.</summary>
+/// <summary>Inspector: transform with keyframes, text/shape/particle settings, effects, masks, speed, audio, transitions.</summary>
 public sealed partial class MainWindow
 {
+    /// <summary>Animated rows to refresh when the playhead moves (value shown at the playhead).</summary>
+    private readonly List<(FrameworkElement Control, string Prop, double DisplayScale, ToggleButton Watch)> _animRows = new();
+    private bool _updatingInspector;
+    private static string[]? _fonts;
+
     /// <summary>Runs an edit coming from the inspector without rebuilding the inspector (keeps slider drags smooth).</summary>
     private void FromInspector(Action a)
     {
+        if (_updatingInspector) return;
         _fromInspector = true;
         try { a(); } finally { _fromInspector = false; }
     }
+
+    // ================================================================== building blocks
+
+    private static TextBlock Note(string text) => new() { Text = text, FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+
+    /// <summary>A property row with value control, stopwatch (animate), add-keyframe and graph buttons.</summary>
+    private FrameworkElement AnimRow(Clip c, string prop, string label, double scale, double min, double max, double step, int decimals, bool slider = false)
+    {
+        var id = c.Id;
+        double v = Animation.Value(c, prop, _session.LocalTime(c)) * scale;
+        FrameworkElement ctl;
+        if (slider)
+        {
+            var sl = Ui.Slider(Math.Clamp(v, min, max), min, max, step);
+            sl.ValueChanged += (_, e) => FromInspector(() => _session.SetProperty(id, prop, e.NewValue / scale));
+            ctl = sl;
+        }
+        else
+        {
+            var nb = Ui.Number(v, min, max, step, decimals);
+            nb.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => _session.SetProperty(id, prop, e.NewValue / scale)); };
+            ctl = nb;
+        }
+        bool animated = Animation.IsAnimated(c, prop);
+        var watch = new ToggleButton { Content = new FontIcon { Glyph = "", FontSize = 13 }, IsChecked = animated, Padding = new Thickness(5), MinWidth = 0 };
+        ToolTipService.SetToolTip(watch, "Animate (stopwatch): adds a keyframe at the playhead. Click again to stop animating.");
+        watch.Click += (_, _) => _session.ToggleAnimation(id, prop);
+        var key = new Button { Content = new FontIcon { Glyph = "", FontSize = 11 }, Padding = new Thickness(5), MinWidth = 0, IsEnabled = animated };
+        ToolTipService.SetToolTip(key, "Add a keyframe at the playhead");
+        key.Click += (_, _) => _session.AddKeyframe(id, prop);
+        var graph = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(5), MinWidth = 0, IsEnabled = animated, Visibility = _settings.ProMode ? Visibility.Visible : Visibility.Collapsed };
+        ToolTipService.SetToolTip(graph, "Open in the graph editor");
+        graph.Click += (_, _) => { RightTabs.SelectedItem = GraphTab; Graph.Show(prop); };
+
+        var g = new Grid { ColumnSpacing = 4, Margin = new Thickness(0, 2, 0, 2) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < 3; i++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var lab = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75, TextTrimming = TextTrimming.CharacterEllipsis };
+        if (animated) lab.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 200, 61));
+        g.Children.Add(lab);
+        Grid.SetColumn(ctl, 1); g.Children.Add(ctl);
+        Grid.SetColumn(watch, 2); g.Children.Add(watch);
+        Grid.SetColumn(key, 3); g.Children.Add(key);
+        Grid.SetColumn(graph, 4); g.Children.Add(graph);
+        _animRows.Add((ctl, prop, scale, watch));
+        return g;
+    }
+
+    /// <summary>Called when the playhead moves: animated values change over time.</summary>
+    private void RefreshAnimatedValues()
+    {
+        if (_session.Selected is not (Track _, Clip c)) return;
+        _updatingInspector = true;
+        try
+        {
+            foreach (var (ctl, prop, scale, _) in _animRows)
+            {
+                if (!Animation.IsAnimated(c, prop)) continue;
+                double v = Animation.Value(c, prop, _session.LocalTime(c)) * scale;
+                if (ctl is NumberBox nb) nb.Value = Math.Round(v, 3);
+                else if (ctl is Slider sl) sl.Value = Math.Clamp(v, sl.Minimum, sl.Maximum);
+            }
+        }
+        finally { _updatingInspector = false; }
+    }
+
+    private DropDownButton ColorButton(string? hex, bool alpha, Action<string> onChange)
+    {
+        var btn = new DropDownButton { Content = string.IsNullOrEmpty(hex) ? "None" : hex.ToUpperInvariant(), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var picker = new ColorPicker { IsAlphaEnabled = alpha, Color = ParseColor(hex ?? "#FFFFFF") };
+        if (alpha && hex?.TrimStart('#').Length == 8) picker.Color = Windows.UI.Color.FromArgb((byte)(FlowCut.Core.Rendering.FrameEvaluator.ParseColor(hex) >> 24), picker.Color.R, picker.Color.G, picker.Color.B);
+        picker.ColorChanged += (_, e) =>
+        {
+            var c = e.NewColor;
+            var s = alpha ? $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            btn.Content = s;
+            FromInspector(() => onChange(s));
+        };
+        btn.Flyout = new Flyout { Content = picker };
+        return btn;
+    }
+
+    private ToggleSwitch Switch(bool on, Action<bool> changed)
+    {
+        var t = new ToggleSwitch { IsOn = on, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        t.Toggled += (_, _) => FromInspector(() => changed(t.IsOn));
+        return t;
+    }
+
+    private NumberBox Num(double v, double min, double max, double step, int dec, Action<double> changed)
+    {
+        var nb = Ui.Number(v, min, max, step, dec);
+        nb.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => changed(e.NewValue)); };
+        return nb;
+    }
+
+    // ================================================================== the inspector
 
     private void BuildInspector()
     {
         var p = InspectorPanel;
         p.Children.Clear();
+        _animRows.Clear();
         if (_session.Selected is not (Track track, Clip clip)) { BuildProjectInspector(p); return; }
-        var media = _session.Project.FindMedia(clip.MediaId);
+        var media = clip.IsGenerated ? null : _session.Project.FindMedia(clip.MediaId);
         var rate = _session.Sequence.Rate;
         var id = clip.Id;
 
-        p.Children.Add(new TextBlock { Text = media?.Name ?? "Missing media", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 12, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis });
-        p.Children.Add(new TextBlock
+        // ---- header
+        if (clip.IsGenerated)
         {
-            Text = $"Starts {Timecode.Format(clip.Start, rate)}  ·  {Flicks.ToSeconds(clip.Duration):0.00} s  ·  source from {Timecode.Short(clip.SourceIn)}",
-            FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap,
-        });
+            var name = new TextBox { Text = clip.Name ?? clip.Kind.ToString(), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) };
+            name.LostFocus += (_, _) => { if (name.Text != clip.Name) _session.UpdateClip(id, "Rename", c => c.Name = name.Text); };
+            p.Children.Add(name);
+        }
+        else p.Children.Add(new TextBlock { Text = media?.Name ?? "Missing media", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 12, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis });
+        p.Children.Add(Note($"Starts {Timecode.Format(clip.Start, rate)}  ·  {Flicks.ToSeconds(clip.Duration):0.00} s" + (clip.IsGenerated ? "" : $"  ·  source from {Timecode.Short(clip.SourceIn)}")));
 
         if (track.Kind == TrackKind.Video)
         {
+            if (clip.Kind == ClipKind.Text && clip.Text != null) BuildTextSection(p, clip);
+            if (clip.Kind == ClipKind.Shape && clip.Shape != null) BuildShapeSection(p, clip);
+            if (clip.Kind == ClipKind.Particles && clip.Particles != null) BuildParticleSection(p, clip);
+            if (clip.Kind == ClipKind.Solid)
+            {
+                p.Children.Add(Ui.Header("Colour"));
+                p.Children.Add(Ui.Row("Fill", ColorButton(clip.SolidColor, false, v => _session.UpdateClip(id, "Colour", c => c.SolidColor = v))));
+            }
+            if (clip.Kind == ClipKind.Adjustment)
+                p.Children.Add(Note("Effects on an adjustment layer apply to everything on the tracks below it. Add effects from the Effects tab."));
+
+            if (clip.Kind != ClipKind.Adjustment)
+            {
+                p.Children.Add(Ui.Header("Transform"));
+                p.Children.Add(AnimRow(clip, Prop.X, "Position X", 1, -10000, 10000, 1, 0));
+                p.Children.Add(AnimRow(clip, Prop.Y, "Position Y", 1, -10000, 10000, 1, 0));
+                p.Children.Add(AnimRow(clip, Prop.Scale, "Scale %", 100, 0, 2000, 1, 1));
+                p.Children.Add(AnimRow(clip, Prop.Rotation, "Rotation °", 1, -3600, 3600, 1, 1));
+                if (_settings.ProMode)
+                {
+                    p.Children.Add(AnimRow(clip, Prop.AnchorX, "Anchor X", 100, -500, 600, 1, 0));
+                    p.Children.Add(AnimRow(clip, Prop.AnchorY, "Anchor Y", 100, -500, 600, 1, 0));
+                }
+                var reset = new Button { Content = "Reset transform", Margin = new Thickness(0, 4, 0, 0) };
+                reset.Click += (_, _) => _session.UpdateClip(id, "Reset transform", c =>
+                {
+                    foreach (var pr in Prop.Transform.Where(x => x != Prop.Opacity)) c.Keyframes.Remove(pr);
+                    c.X = c.Y = c.Rotation = 0; c.Scale = 1; c.AnchorX = c.AnchorY = 0.5;
+                });
+                p.Children.Add(reset);
+            }
             p.Children.Add(Ui.Header("Compositing"));
-            var op = Ui.Slider(clip.Opacity * 100, 0, 100, 1);
-            op.ValueChanged += (_, e) => FromInspector(() => _session.UpdateClip(id, "Opacity", c => c.Opacity = e.NewValue / 100));
-            p.Children.Add(Ui.Row("Opacity", op));
+            p.Children.Add(AnimRow(clip, Prop.Opacity, "Opacity %", 100, 0, 100, 1, 0, slider: true));
             var blend = Ui.Combo(Enum.GetValues<BlendMode>().Select(b => (b, b.ToString())), clip.Blend);
             blend.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Blend mode", c => c.Blend = Ui.Selected<BlendMode>(blend)));
             p.Children.Add(Ui.Row("Blend", blend));
+
+            if (!clip.IsGenerated) BuildSpeedSection(p, clip);
+            BuildEffectsSection(p, clip);
+            if (clip.Kind != ClipKind.Adjustment) BuildMasksSection(p, clip);
+            BuildTransitionSection(p, track, clip);
         }
 
         if (media?.HasAudio == true)
         {
             p.Children.Add(Ui.Header("Audio"));
-            var vol = Ui.Slider(clip.Volume * 100, 0, 400, 1);
-            var volText = new TextBlock { Text = VolumeLabel(clip.Volume), VerticalAlignment = VerticalAlignment.Center, MinWidth = 64 };
-            vol.ValueChanged += (_, e) =>
-            {
-                volText.Text = VolumeLabel(e.NewValue / 100);
-                FromInspector(() => _session.UpdateClip(id, "Volume", c => c.Volume = e.NewValue / 100));
-            };
-            var volRow = new Grid { ColumnSpacing = 8 };
-            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            volRow.Children.Add(vol);
-            Grid.SetColumn(volText, 1);
-            volRow.Children.Add(volText);
-            p.Children.Add(Ui.Row("Volume", volRow));
-            var fin = Ui.Number(Flicks.ToSeconds(clip.FadeIn), 0, Flicks.ToSeconds(clip.Duration), 0.1, 2);
-            fin.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => _session.UpdateClip(id, "Fade in", c => c.FadeIn = Flicks.FromSeconds(e.NewValue))); };
-            p.Children.Add(Ui.Row("Fade in (s)", fin));
-            var fout = Ui.Number(Flicks.ToSeconds(clip.FadeOut), 0, Flicks.ToSeconds(clip.Duration), 0.1, 2);
-            fout.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => _session.UpdateClip(id, "Fade out", c => c.FadeOut = Flicks.FromSeconds(e.NewValue))); };
-            p.Children.Add(Ui.Row("Fade out (s)", fout));
-        }
-
-        if (track.Kind == TrackKind.Video)
-        {
-            p.Children.Add(Ui.Header("Transition in"));
-            var tr = clip.TransitionIn;
-            var types = new List<(TransitionType?, string)> { (null, "None") };
-            types.AddRange(Enum.GetValues<TransitionType>().Select(t => ((TransitionType?)t, Ui.TransitionName(t))));
-            var typeBox = Ui.Combo(types, tr?.Type);
-            typeBox.SelectionChanged += (_, _) =>
-            {
-                var t = Ui.Selected<TransitionType?>(typeBox);
-                var cur = _session.Sequence.Find(id)?.Clip.TransitionIn;
-                _session.SetTransition(id, t == null ? null : new Transition
-                {
-                    Type = t.Value, Duration = cur?.Duration ?? Flicks.PerSecond / 2,
-                    Easing = cur?.Easing ?? EasingKind.EaseInOut, Direction = cur?.Direction ?? TransitionDirection.Left,
-                });
-            };
-            p.Children.Add(Ui.Row("Type", typeBox));
-            if (tr != null)
-            {
-                var dur = Ui.Number(Flicks.ToSeconds(tr.Duration), Flicks.ToSeconds(rate.FrameDuration), 10, 0.1, 2);
-                dur.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => UpdateTransition(id, x => x.Duration = Flicks.FromSeconds(e.NewValue))); };
-                p.Children.Add(Ui.Row("Duration (s)", dur));
-                var ease = Ui.Combo(new[] { (EasingKind.Linear, "Linear"), (EasingKind.EaseIn, "Ease in"), (EasingKind.EaseOut, "Ease out"), (EasingKind.EaseInOut, "Ease in and out") }, tr.Easing);
-                ease.SelectionChanged += (_, _) => FromInspector(() => UpdateTransition(id, x => x.Easing = Ui.Selected<EasingKind>(ease)));
-                p.Children.Add(Ui.Row("Easing", ease));
-                if (tr.Type is TransitionType.Wipe or TransitionType.Slide or TransitionType.Push)
-                {
-                    var dir = Ui.Combo(Enum.GetValues<TransitionDirection>().Select(d => (d, d.ToString())), tr.Direction);
-                    dir.SelectionChanged += (_, _) => FromInspector(() => UpdateTransition(id, x => x.Direction = Ui.Selected<TransitionDirection>(dir)));
-                    p.Children.Add(Ui.Row("Direction", dir));
-                }
-                if (track.AdjacentBefore(clip) == null)
-                    p.Children.Add(new TextBlock { Text = "No clip right before this one, so the transition fades from the background.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.7, Margin = new Thickness(0, 4, 0, 0) });
-            }
+            p.Children.Add(AnimRow(clip, Prop.Volume, "Volume %", 100, 0, 400, 1, 0, slider: true));
+            p.Children.Add(Ui.Row("Fade in (s)", Num(Flicks.ToSeconds(clip.FadeIn), 0, Flicks.ToSeconds(clip.Duration), 0.1, 2, v => _session.UpdateClip(id, "Fade in", c => c.FadeIn = Flicks.FromSeconds(v)))));
+            p.Children.Add(Ui.Row("Fade out (s)", Num(Flicks.ToSeconds(clip.FadeOut), 0, Flicks.ToSeconds(clip.Duration), 0.1, 2, v => _session.UpdateClip(id, "Fade out", c => c.FadeOut = Flicks.FromSeconds(v)))));
+            if (track.Kind == TrackKind.Audio) BuildSpeedSection(p, clip);
         }
 
         p.Children.Add(Ui.Header("Clip"));
@@ -114,7 +205,275 @@ public sealed partial class MainWindow
         p.Children.Add(actions);
     }
 
-    private static string VolumeLabel(double v) => v <= 0.0001 ? "−∞ dB" : $"{20 * Math.Log10(v):+0.0;−0.0;0.0} dB";
+    // ---------------------------------------------------------------- text, shape, particles
+
+    private void BuildTextSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id; var t = clip.Text!;
+        p.Children.Add(Ui.Header("Text"));
+        var box = new TextBox { Text = t.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60 };
+        box.TextChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Edit text", c => { c.Text!.Text = box.Text; c.Name = box.Text.Split('\n')[0]; }));
+        p.Children.Add(box);
+        _fonts ??= Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies().OrderBy(f => f).ToArray();
+        var font = new ComboBox { ItemsSource = _fonts, SelectedItem = t.Font, IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 400 };
+        font.SelectionChanged += (_, _) => { if (font.SelectedItem is string f) FromInspector(() => _session.UpdateClip(id, "Font", c => c.Text!.Font = f)); };
+        p.Children.Add(Ui.Row("Font", font));
+        p.Children.Add(Ui.Row("Size", Num(t.Size, 4, 1000, 2, 0, v => _session.UpdateClip(id, "Text size", c => c.Text!.Size = v))));
+        p.Children.Add(Ui.Row("Colour", ColorButton(t.Color, false, v => _session.UpdateClip(id, "Text colour", c => c.Text!.Color = v))));
+        var style = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var bold = new ToggleButton { Content = "B", IsChecked = t.Bold, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
+        bold.Click += (_, _) => _session.UpdateClip(id, "Bold", c => c.Text!.Bold = bold.IsChecked == true);
+        var italic = new ToggleButton { Content = "I", IsChecked = t.Italic, FontStyle = Windows.UI.Text.FontStyle.Italic };
+        italic.Click += (_, _) => _session.UpdateClip(id, "Italic", c => c.Text!.Italic = italic.IsChecked == true);
+        var align = Ui.Combo(Enum.GetValues<TextAlign>().Select(a => (a, a.ToString())), t.Align);
+        align.SelectionChanged += (_, _) => _session.UpdateClip(id, "Align", c => c.Text!.Align = Ui.Selected<TextAlign>(align));
+        style.Children.Add(bold); style.Children.Add(italic); style.Children.Add(align);
+        p.Children.Add(Ui.Row("Style", style));
+        p.Children.Add(Ui.Row("Outline", Num(t.OutlineWidth, 0, 50, 0.5, 1, v => _session.UpdateClip(id, "Outline", c => c.Text!.OutlineWidth = v))));
+        p.Children.Add(Ui.Row("Outline colour", ColorButton(t.OutlineColor, false, v => _session.UpdateClip(id, "Outline colour", c => c.Text!.OutlineColor = v))));
+        p.Children.Add(Ui.Row("Shadow", Switch(t.Shadow, v => _session.UpdateClip(id, "Shadow", c => c.Text!.Shadow = v))));
+        var bgRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        bgRow.Children.Add(Switch(t.Background != null, on => _session.UpdateClip(id, "Text box", c => c.Text!.Background = on ? "#B0000000" : null)));
+        bgRow.Children.Add(ColorButton(t.Background ?? "#B0000000", true, v => _session.UpdateClip(id, "Box colour", c => c.Text!.Background = v)));
+        p.Children.Add(Ui.Row("Box", bgRow));
+        var anim = Ui.Combo(new[] { (TextAnimator.None, "None"), (TextAnimator.Typewriter, "Typewriter"), (TextAnimator.FadeByCharacter, "Fade in by character"), (TextAnimator.FadeByWord, "Fade in by word"), (TextAnimator.SlideUpByLine, "Slide up by line") }, t.Animator);
+        anim.SelectionChanged += (_, _) => _session.UpdateClip(id, "Text animator", c => c.Text!.Animator = Ui.Selected<TextAnimator>(anim));
+        p.Children.Add(Ui.Row("Animator", anim));
+        p.Children.Add(Ui.Row("Reveal time (s)", Num(Flicks.ToSeconds(t.AnimatorDuration), 0.1, 30, 0.1, 1, v => _session.UpdateClip(id, "Reveal time", c => c.Text!.AnimatorDuration = Flicks.FromSeconds(v)))));
+    }
+
+    private void BuildShapeSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id; var s = clip.Shape!;
+        p.Children.Add(Ui.Header("Shape"));
+        var type = Ui.Combo(new[] { (ShapeType.Rectangle, "Rectangle"), (ShapeType.RoundedRectangle, "Rounded rectangle"), (ShapeType.Ellipse, "Ellipse") }, s.Type);
+        type.SelectionChanged += (_, _) => _session.UpdateClip(id, "Shape type", c => c.Shape!.Type = Ui.Selected<ShapeType>(type));
+        p.Children.Add(Ui.Row("Type", type));
+        p.Children.Add(Ui.Row("Width", Num(s.Width, 1, 8000, 2, 0, v => _session.UpdateClip(id, "Shape width", c => c.Shape!.Width = v))));
+        p.Children.Add(Ui.Row("Height", Num(s.Height, 1, 8000, 2, 0, v => _session.UpdateClip(id, "Shape height", c => c.Shape!.Height = v))));
+        if (s.Type == ShapeType.RoundedRectangle) p.Children.Add(Ui.Row("Corners", Num(s.CornerRadius, 0, 2000, 1, 0, v => _session.UpdateClip(id, "Corners", c => c.Shape!.CornerRadius = v))));
+        var fillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        fillRow.Children.Add(Switch(s.Fill != null, on => _session.UpdateClip(id, "Fill", c => c.Shape!.Fill = on ? "#4C9AFF" : null)));
+        fillRow.Children.Add(ColorButton(s.Fill ?? "#4C9AFF", true, v => _session.UpdateClip(id, "Fill colour", c => c.Shape!.Fill = v)));
+        p.Children.Add(Ui.Row("Fill", fillRow));
+        p.Children.Add(Ui.Row("Stroke", Num(s.StrokeWidth, 0, 200, 0.5, 1, v => _session.UpdateClip(id, "Stroke width", c => c.Shape!.StrokeWidth = v))));
+        p.Children.Add(Ui.Row("Stroke colour", ColorButton(s.StrokeColor, false, v => _session.UpdateClip(id, "Stroke colour", c => c.Shape!.StrokeColor = v))));
+        p.Children.Add(AnimRow(clip, Prop.TrimStart, "Trim start %", 100, 0, 100, 1, 0, slider: true));
+        p.Children.Add(AnimRow(clip, Prop.TrimEnd, "Trim end %", 100, 0, 100, 1, 0, slider: true));
+        p.Children.Add(Note("Trim paths draw part of the stroke: animate Trim end from 0 to 100% to draw the outline on."));
+        p.Children.Add(Ui.Header("Repeater"));
+        p.Children.Add(Ui.Row("Copies", Num(s.Copies, 1, 64, 1, 0, v => _session.UpdateClip(id, "Copies", c => c.Shape!.Copies = (int)v))));
+        p.Children.Add(Ui.Row("Offset X", Num(s.CopyOffsetX, -2000, 2000, 1, 0, v => _session.UpdateClip(id, "Copy offset", c => c.Shape!.CopyOffsetX = v))));
+        p.Children.Add(Ui.Row("Offset Y", Num(s.CopyOffsetY, -2000, 2000, 1, 0, v => _session.UpdateClip(id, "Copy offset", c => c.Shape!.CopyOffsetY = v))));
+        p.Children.Add(Ui.Row("Rotation °", Num(s.CopyRotation, -360, 360, 1, 0, v => _session.UpdateClip(id, "Copy rotation", c => c.Shape!.CopyRotation = v))));
+        p.Children.Add(Ui.Row("Scale step", Num(s.CopyScale, 0.1, 3, 0.05, 2, v => _session.UpdateClip(id, "Copy scale", c => c.Shape!.CopyScale = v))));
+    }
+
+    private void BuildParticleSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id; var pt = clip.Particles!;
+        p.Children.Add(Ui.Header("Particles"));
+        var preset = Ui.Combo(Enum.GetValues<ParticlePreset>().Select(x => (x, x.ToString())), pt.Preset);
+        preset.SelectionChanged += (_, _) => _session.UpdateClip(id, "Particle preset", c => c.Particles!.Preset = Ui.Selected<ParticlePreset>(preset));
+        p.Children.Add(Ui.Row("Preset", preset));
+        p.Children.Add(Ui.Row("Amount / s", Num(pt.Rate, 0, 2000, 5, 0, v => _session.UpdateClip(id, "Particle rate", c => c.Particles!.Rate = v))));
+        p.Children.Add(Ui.Row("Size", Num(pt.Size, 0.1, 10, 0.1, 1, v => _session.UpdateClip(id, "Particle size", c => c.Particles!.Size = v))));
+        p.Children.Add(Ui.Row("Speed", Num(pt.Speed, 0.1, 10, 0.1, 1, v => _session.UpdateClip(id, "Particle speed", c => c.Particles!.Speed = v))));
+        p.Children.Add(Ui.Row("Variation", Num(pt.Seed, 1, 9999, 1, 0, v => _session.UpdateClip(id, "Particle seed", c => c.Particles!.Seed = (int)v))));
+    }
+
+    // ---------------------------------------------------------------- speed
+
+    private void BuildSpeedSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id;
+        p.Children.Add(Ui.Header("Speed"));
+        var speeds = new[] { 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8 };
+        var sp = Ui.Combo(speeds.Select(s => (s, $"{s:0.##}×")), speeds.OrderBy(s => Math.Abs(s - clip.Speed)).First());
+        sp.SelectionChanged += (_, _) => { var v = Ui.Selected<double>(sp); if (Math.Abs(v - clip.Speed) > 1e-6) _session.SetSpeed(id, v); };
+        p.Children.Add(Ui.Row("Speed", sp));
+        var ramps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        foreach (var r in new[] { "Montage", "Hero", "Bullet", "Flash in" })
+        {
+            var b = new Button { Content = r, Padding = new Thickness(8, 3, 8, 3), FontSize = 12 };
+            b.Click += (_, _) => _session.SetSpeedRamp(id, r);
+            ramps.Children.Add(b);
+        }
+        if (Animation.IsAnimated(clip, Prop.Speed))
+        {
+            var none = new Button { Content = "None", Padding = new Thickness(8, 3, 8, 3), FontSize = 12 };
+            none.Click += (_, _) => _session.UpdateClip(id, "Remove speed ramp", c => c.Keyframes.Remove(Prop.Speed));
+            ramps.Children.Add(none);
+        }
+        p.Children.Add(new ScrollViewer { Content = ramps, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        if (Animation.IsAnimated(clip, Prop.Speed))
+        {
+            p.Children.Add(AnimRow(clip, Prop.Speed, "Speed ×", 1, 0.05, 16, 0.05, 2));
+            p.Children.Add(Note("Speed ramp active: shape the curve in the Graph tab (Pro mode). Ramped clips play without sound."));
+        }
+        p.Children.Add(Ui.Row("Reverse", Switch(clip.Reverse, on => _session.SetReverse(id, on))));
+        var freeze = new Button { Content = "Freeze frame at playhead (2 s)" };
+        freeze.Click += (_, _) => _session.FreezeFrame(id, 2 * Flicks.PerSecond);
+        p.Children.Add(freeze);
+    }
+
+    // ---------------------------------------------------------------- effects and masks
+
+    private void BuildEffectsSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id;
+        var header = new Grid();
+        header.Children.Add(Ui.Header("Effects"));
+        var add = new DropDownButton { Content = "Add effect", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) };
+        add.Flyout = EffectMenu(t => _session.AddEffect(id, t));
+        header.Children.Add(add);
+        p.Children.Add(header);
+        if (clip.Effects.Count == 0) p.Children.Add(Note("No effects. Add one here, or from the Effects tab on the left."));
+        for (int i = 0; i < clip.Effects.Count; i++)
+        {
+            var fx = clip.Effects[i];
+            var info = EffectCatalog.Get(fx.Type);
+            var body = new StackPanel();
+            foreach (var prm in info.Params)
+            {
+                bool percent = prm.Max <= 1.0001 && prm.Min >= -1.0001 && prm.Step < 1;
+                body.Children.Add(AnimRow(clip, Prop.Effect(fx.Id, prm.Name), prm.Label, 1, prm.Min, prm.Max, prm.Step, prm.Step < 1 ? 2 : 0, slider: true));
+            }
+            if (fx.Type == EffectType.Lut)
+            {
+                var browse = new Button { Content = fx.LutPath == null ? "Choose .cube file…" : Path.GetFileName(fx.LutPath) };
+                browse.Click += async (_, _) =>
+                {
+                    var picker = new FileOpenPicker();
+                    picker.FileTypeFilter.Add(".cube");
+                    InitPicker(picker);
+                    var f = await picker.PickSingleFileAsync();
+                    if (f == null) return;
+                    try { FlowCut.Core.Rendering.CubeLut.Parse(await File.ReadAllTextAsync(f.Path)); }
+                    catch (Exception e) { ShowMessage("Can't use that LUT", e.Message); return; }
+                    _session.UpdateEffect(id, fx.Id, "Load LUT", x => x.LutPath = f.Path);
+                };
+                body.Children.Add(Ui.Row("LUT file", browse));
+            }
+            var head = new Grid { ColumnSpacing = 2 };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int k = 0; k < 3; k++) head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var en = new CheckBox { IsChecked = fx.Enabled, MinWidth = 0 };
+            ToolTipService.SetToolTip(en, "Turn this effect on or off");
+            en.Click += (_, _) => _session.UpdateEffect(id, fx.Id, "Toggle effect", x => x.Enabled = en.IsChecked == true);
+            head.Children.Add(en);
+            var title = new TextBlock { Text = info.Name, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(title, 1); head.Children.Add(title);
+            Button Small(string glyph, string tip, int col, Action a)
+            {
+                var b = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 11 }, Padding = new Thickness(5), MinWidth = 0 };
+                ToolTipService.SetToolTip(b, tip);
+                b.Click += (_, _) => a();
+                Grid.SetColumn(b, col); head.Children.Add(b);
+                return b;
+            }
+            var fxId = fx.Id;
+            Small("", "Move up", 2, () => _session.MoveEffect(id, fxId, -1)).IsEnabled = i > 0;
+            Small("", "Move down", 3, () => _session.MoveEffect(id, fxId, 1)).IsEnabled = i < clip.Effects.Count - 1;
+            Small("", "Remove effect", 4, () => _session.RemoveEffect(id, fxId));
+            p.Children.Add(new Expander { Header = head, Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
+        }
+    }
+
+    /// <summary>Effect picker grouped by category (shared by the inspector and the Effects tab).</summary>
+    internal static MenuFlyout EffectMenu(Action<EffectType> pick)
+    {
+        var menu = new MenuFlyout();
+        foreach (var group in EffectCatalog.All.GroupBy(e => e.Category))
+        {
+            var sub = new MenuFlyoutSubItem { Text = group.Key };
+            foreach (var e in group)
+            {
+                var item = new MenuFlyoutItem { Text = e.Name };
+                var type = e.Type;
+                item.Click += (_, _) => pick(type);
+                sub.Items.Add(item);
+            }
+            menu.Items.Add(sub);
+        }
+        return menu;
+    }
+
+    private void BuildMasksSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id;
+        p.Children.Add(Ui.Header("Masks"));
+        var adds = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var rect = new Button { Content = "Add rectangle" };
+        rect.Click += (_, _) => _session.AddMask(id, MaskShape.Rectangle);
+        var ell = new Button { Content = "Add ellipse" };
+        ell.Click += (_, _) => _session.AddMask(id, MaskShape.Ellipse);
+        adds.Children.Add(rect); adds.Children.Add(ell);
+        p.Children.Add(adds);
+        foreach (var m in clip.Masks)
+        {
+            var mid = m.Id;
+            var body = new StackPanel();
+            Slider S(double v, double min, double max, string label, Action<Mask, double> set)
+            {
+                var sl = Ui.Slider(v, min, max, 0.01);
+                sl.ValueChanged += (_, e) => FromInspector(() => _session.UpdateMask(id, mid, label, x => set(x, e.NewValue)));
+                body.Children.Add(Ui.Row(label, sl));
+                return sl;
+            }
+            S(m.X * 100, -50, 150, "Left %", (x, v) => x.X = v / 100);
+            S(m.Y * 100, -50, 150, "Top %", (x, v) => x.Y = v / 100);
+            S(m.W * 100, 0, 200, "Width %", (x, v) => x.W = v / 100);
+            S(m.H * 100, 0, 200, "Height %", (x, v) => x.H = v / 100);
+            S(m.Feather, 0, 300, "Feather px", (x, v) => x.Feather = v);
+            S(m.Expansion, -200, 200, "Expansion px", (x, v) => x.Expansion = v);
+            S(m.Opacity * 100, 0, 100, "Opacity %", (x, v) => x.Opacity = v / 100);
+            body.Children.Add(Ui.Row("Invert", Switch(m.Invert, on => _session.UpdateMask(id, mid, "Invert mask", x => x.Invert = on))));
+            var remove = new Button { Content = "Remove mask" };
+            remove.Click += (_, _) => _session.RemoveMask(id, mid);
+            body.Children.Add(remove);
+            p.Children.Add(new Expander { Header = m.Shape == MaskShape.Ellipse ? "Ellipse mask" : "Rectangle mask", Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
+        }
+    }
+
+    // ---------------------------------------------------------------- transitions
+
+    private void BuildTransitionSection(StackPanel p, Track track, Clip clip)
+    {
+        var id = clip.Id;
+        var rate = _session.Sequence.Rate;
+        p.Children.Add(Ui.Header("Transition in"));
+        var tr = clip.TransitionIn;
+        var types = new List<(TransitionType?, string)> { (null, "None") };
+        types.AddRange(Enum.GetValues<TransitionType>().Select(t => ((TransitionType?)t, Ui.TransitionName(t))));
+        var typeBox = Ui.Combo(types, tr?.Type);
+        typeBox.SelectionChanged += (_, _) =>
+        {
+            var t = Ui.Selected<TransitionType?>(typeBox);
+            var cur = _session.Sequence.Find(id)?.Clip.TransitionIn;
+            _session.SetTransition(id, t == null ? null : new Transition
+            {
+                Type = t.Value, Duration = cur?.Duration ?? Flicks.PerSecond / 2,
+                Easing = cur?.Easing ?? EasingKind.EaseInOut, Direction = cur?.Direction ?? TransitionDirection.Left,
+            });
+        };
+        p.Children.Add(Ui.Row("Type", typeBox));
+        if (tr == null) return;
+        var dur = Ui.Number(Flicks.ToSeconds(tr.Duration), Flicks.ToSeconds(rate.FrameDuration), 10, 0.1, 2);
+        dur.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) FromInspector(() => UpdateTransition(id, x => x.Duration = Flicks.FromSeconds(e.NewValue))); };
+        p.Children.Add(Ui.Row("Duration (s)", dur));
+        var ease = Ui.Combo(Enum.GetValues<EasingKind>().Where(k => k != EasingKind.Bezier).Select(k => (k, k.ToString())), tr.Easing);
+        ease.SelectionChanged += (_, _) => FromInspector(() => UpdateTransition(id, x => x.Easing = Ui.Selected<EasingKind>(ease)));
+        p.Children.Add(Ui.Row("Easing", ease));
+        if (tr.Type is TransitionType.Wipe or TransitionType.Slide or TransitionType.Push or TransitionType.WhipPan)
+        {
+            var dir = Ui.Combo(Enum.GetValues<TransitionDirection>().Select(d => (d, d.ToString())), tr.Direction);
+            dir.SelectionChanged += (_, _) => FromInspector(() => UpdateTransition(id, x => x.Direction = Ui.Selected<TransitionDirection>(dir)));
+            p.Children.Add(Ui.Row("Direction", dir));
+        }
+        if (track.AdjacentBefore(clip) == null) p.Children.Add(Note("No clip right before this one, so the transition blends from the background."));
+    }
 
     private void UpdateTransition(Guid clipId, Action<Transition> change)
     {
@@ -124,6 +483,8 @@ public sealed partial class MainWindow
         change(t);
         _session.SetTransition(clipId, t);
     }
+
+    // ---------------------------------------------------------------- project
 
     private void BuildProjectInspector(StackPanel p)
     {
@@ -145,48 +506,23 @@ public sealed partial class MainWindow
         if (match == null) fmt.SelectedIndex = presets.Count - 1;
         fmt.SelectionChanged += (_, _) => { if (Ui.Selected<AspectPreset?>(fmt) is AspectPreset a) _session.SetCanvas(a.Width, a.Height); };
         p.Children.Add(Ui.Row("Format", fmt));
-        var w = Ui.Number(seq.Width, 16, 8192, 2);
-        var h = Ui.Number(seq.Height, 16, 8192, 2);
-        w.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue) && (int)e.NewValue != _session.Sequence.Width) _session.SetCanvas((int)e.NewValue, _session.Sequence.Height); };
-        h.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue) && (int)e.NewValue != _session.Sequence.Height) _session.SetCanvas(_session.Sequence.Width, (int)e.NewValue); };
-        p.Children.Add(Ui.Row("Width", w));
-        p.Children.Add(Ui.Row("Height", h));
+        p.Children.Add(Ui.Row("Width", Num(seq.Width, 16, 8192, 2, 0, v => { if ((int)v != _session.Sequence.Width) _session.SetCanvas((int)v, _session.Sequence.Height); })));
+        p.Children.Add(Ui.Row("Height", Num(seq.Height, 16, 8192, 2, 0, v => { if ((int)v != _session.Sequence.Height) _session.SetCanvas(_session.Sequence.Width, (int)v); })));
         var fps = Ui.Combo(FrameRate.Standard.Select(r => (r, r.ToString() + " fps")), seq.Rate);
         fps.SelectionChanged += (_, _) => _session.SetFrameRate(Ui.Selected<FrameRate>(fps));
         p.Children.Add(Ui.Row("Frame rate", fps));
-
-        var bgBtn = new DropDownButton { Content = seq.Background.ToUpperInvariant() };
-        var picker = new ColorPicker { IsAlphaEnabled = false, Color = ParseColor(seq.Background) };
-        picker.ColorChanged += (_, e) =>
-        {
-            var hex = $"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}";
-            bgBtn.Content = hex;
-            FromInspector(() => _session.SetBackground(hex));
-        };
-        bgBtn.Flyout = new Flyout { Content = picker };
-        p.Children.Add(Ui.Row("Background", bgBtn));
+        p.Children.Add(Ui.Row("Background", ColorButton(seq.Background, false, hex => _session.SetBackground(hex))));
 
         p.Children.Add(Ui.Header("Timeline"));
-        var mag = new ToggleSwitch { IsOn = seq.Magnetic, OnContent = "On", OffContent = "Off" };
-        mag.Toggled += (_, _) => { if (mag.IsOn != _session.Sequence.Magnetic) _session.SetMagnetic(mag.IsOn); };
-        p.Children.Add(Ui.Row("Magnetic", mag));
+        p.Children.Add(Ui.Row("Magnetic", Switch(seq.Magnetic, on => { if (on != _session.Sequence.Magnetic) _session.SetMagnetic(on); })));
         int clips = seq.Tracks.Sum(t => t.Clips.Count);
-        p.Children.Add(new TextBlock
-        {
-            Text = $"{clips} clip{(clips == 1 ? "" : "s")} on {seq.Tracks.Count} tracks · {Timecode.Short(seq.Duration)} long",
-            FontSize = 12, Opacity = 0.7, Margin = new Thickness(0, 6, 0, 0),
-        });
-        p.Children.Add(new TextBlock
-        {
-            Text = "Tip: select a clip on the timeline to edit its opacity, blend mode, volume, fades and transition.",
-            FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0),
-        });
+        p.Children.Add(Note($"{clips} clip{(clips == 1 ? "" : "s")} on {seq.Tracks.Count} tracks · {Timecode.Short(seq.Duration)} long"));
+        p.Children.Add(Note("Select a clip on the timeline to animate it, add effects and masks, change its speed or add a transition."));
     }
 
     private static Windows.UI.Color ParseColor(string hex)
     {
-        var s = hex.TrimStart('#');
-        if (s.Length != 6 || !uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var v)) return Microsoft.UI.Colors.Black;
+        uint v = FlowCut.Core.Rendering.FrameEvaluator.ParseColor(hex);
         return Windows.UI.Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v);
     }
 }

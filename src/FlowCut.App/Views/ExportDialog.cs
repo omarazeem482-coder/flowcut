@@ -13,7 +13,7 @@ namespace FlowCut.App.Views;
 /// <summary>Export settings, progress and result dialogs.</summary>
 public static class ExportDialog
 {
-    public static async Task ShowAsync(Window window, XamlRoot root, EditorSession session)
+    public static async Task ShowAsync(Window window, XamlRoot root, EditorSession session, ITextRasterizer? text = null)
     {
         var seq = session.Sequence;
         if (seq.Duration <= 0) { await Simple(root, "Nothing to export", "Add some clips to the timeline first."); return; }
@@ -35,7 +35,7 @@ public static class ExportDialog
         var wBox = Ui.Number(seq.Width, 16, 8192, 2);
         var hBox = Ui.Number(seq.Height, 16, 8192, 2);
         var fpsBox = Ui.Combo(FrameRate.Standard.Select(r => (r, r + " fps")), seq.Rate);
-        var codecBox = Ui.Combo(new[] { (VideoCodec.H264, "H.264 (plays everywhere)"), (VideoCodec.HEVC, "H.265 / HEVC (smaller)"), (VideoCodec.AV1, "AV1 (smallest, newer devices)"), (VideoCodec.ProRes422HQ, "ProRes 422 HQ (.mov master)") }, VideoCodec.H264);
+        var codecBox = Ui.Combo(Enum.GetValues<VideoCodec>().Select(c => (c, CodecInfo.Label(c))), VideoCodec.H264);
         var mbps = Ui.Number(12, 0.5, 400, 1, 1);
         var encBox = Ui.Combo(new[] { (EncoderPreference.Auto, "Automatic (GPU if available)"), (EncoderPreference.Hardware, "GPU"), (EncoderPreference.Software, "CPU (software)") }, EncoderPreference.Auto);
         var willUse = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
@@ -43,7 +43,7 @@ public static class ExportDialog
         var browse = new Button { Content = "Browse…" };
         var warn = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false, IsOpen = false };
 
-        string Ext() => FfmpegArgs.IsMov(Ui.Selected<VideoCodec>(codecBox)) ? ".mov" : ".mp4";
+        string Ext() => CodecInfo.Extension(Ui.Selected<VideoCodec>(codecBox));
         string UniquePath(string dir, string name)
         {
             var p = Path.Combine(dir, name + Ext());
@@ -56,7 +56,10 @@ public static class ExportDialog
         {
             var pick = HardwareEncoderDetector.Pick(encoders, Ui.Selected<VideoCodec>(codecBox), Ui.Selected<EncoderPreference>(encBox));
             willUse.Text = pick == null ? "This FFmpeg build has no encoder for that codec." : $"Will use {pick.Label} ({pick.Name})";
-            mbps.IsEnabled = Ui.Selected<VideoCodec>(codecBox) != VideoCodec.ProRes422HQ;
+            var codec = Ui.Selected<VideoCodec>(codecBox);
+            mbps.IsEnabled = codec is VideoCodec.H264 or VideoCodec.HEVC or VideoCodec.AV1 or VideoCodec.WebmVp9Alpha;
+            if (CodecInfo.HasAlpha(codec)) willUse.Text += " · transparent background";
+            if (!CodecInfo.HasAudio(codec)) willUse.Text += " · no audio";
             pathBox.Text = Path.ChangeExtension(pathBox.Text, Ext());
         }
         void ApplyPreset()
@@ -76,7 +79,7 @@ public static class ExportDialog
         browse.Click += async (_, _) =>
         {
             var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(pathBox.Text), SuggestedStartLocation = PickerLocationId.VideosLibrary };
-            picker.FileTypeChoices.Add(Ext() == ".mov" ? "QuickTime movie" : "MP4 video", new List<string> { Ext() });
+            picker.FileTypeChoices.Add(CodecInfo.Label(Ui.Selected<VideoCodec>(codecBox)), new List<string> { Ext() });
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
             var f = await picker.PickSaveFileAsync();
             if (f != null) pathBox.Text = f.Path;
@@ -117,10 +120,10 @@ public static class ExportDialog
         };
         if (string.IsNullOrEmpty(settings.OutputPath) || !Path.IsPathFullyQualified(settings.OutputPath))
         { await Simple(root, "Choose where to save", "Enter a full file path or press Browse."); return; }
-        await RunAsync(root, session, settings, encoders);
+        await RunAsync(root, session, settings, encoders, text);
     }
 
-    private static async Task RunAsync(XamlRoot root, EditorSession session, ExportSettings settings, IReadOnlyList<EncoderInfo> encoders)
+    private static async Task RunAsync(XamlRoot root, EditorSession session, ExportSettings settings, IReadOnlyList<EncoderInfo> encoders, ITextRasterizer? text)
     {
         var pick = HardwareEncoderDetector.Pick(encoders, settings.Codec, settings.Encoder);
         if (pick == null) { await Simple(root, "Can't export", "No encoder is available for that codec."); return; }
@@ -147,7 +150,7 @@ public static class ExportDialog
         {
             using var reader = new FfmpegFrameReader();
             using var sink = new FfmpegEncoderSink(pick.Name);
-            await ExportJob.RunAsync(snap, settings, reader, new CpuCompositor(), sink, progress, cts.Token);
+            await ExportJob.RunAsync(snap, settings, reader, new CpuCompositor(), sink, progress, cts.Token, text);
         });
         _ = dlg.ShowAsync();
         Exception? error = null;

@@ -90,11 +90,11 @@
         <!-- ============================ Workspace ============================ -->
         <Grid Grid.Row="1" Padding="8,0,8,0" ColumnSpacing="0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="BinColumn" Width="290" MinWidth="200" />
+                <ColumnDefinition x:Name="BinColumn" Width="340" MinWidth="260" />
                 <ColumnDefinition Width="8" />
                 <ColumnDefinition Width="*" MinWidth="320" />
                 <ColumnDefinition Width="8" />
-                <ColumnDefinition x:Name="InspectorColumn" Width="320" MinWidth="240" />
+                <ColumnDefinition x:Name="InspectorColumn" Width="340" MinWidth="260" />
             </Grid.ColumnDefinitions>
 
             <!-- Media bin -->
@@ -102,10 +102,19 @@
                 <Grid Padding="10" RowSpacing="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid>
-                        <TextBlock Text="Media" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <SelectorBar x:Name="LeftTabs" SelectionChanged="LeftTabs_SelectionChanged">
+                        <SelectorBarItem Text="Media" Tag="media" IsSelected="True" />
+                        <SelectorBarItem Text="Text" Tag="text" />
+                        <SelectorBarItem Text="Effects" Tag="effects" />
+                        <SelectorBarItem Text="Transitions" Tag="transitions" />
+                        <SelectorBarItem Text="Elements" Tag="elements" />
+                        <SelectorBarItem Text="Get" Tag="get" ToolTipService.ToolTip="Download videos, captions and AI tools" />
+                    </SelectorBar>
+                    <Grid x:Name="MediaHeader" Grid.Row="1">
+                        <TextBlock x:Name="MediaCount" Text="Your media" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" />
                         <Button HorizontalAlignment="Right" Click="Import_Click" ToolTipService.ToolTip="Import media (Ctrl+I)">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon FontFamily="{StaticResource IconFont}" Glyph="&#xE710;" FontSize="12" />
@@ -113,7 +122,10 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-                    <GridView x:Name="MediaGrid" Grid.Row="1" SelectionMode="Single" CanDragItems="True" IsItemClickEnabled="True"
+                    <ScrollViewer x:Name="LibraryPane" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
+                        <StackPanel x:Name="LibraryPanel" Spacing="6" Padding="0,0,8,0" />
+                    </ScrollViewer>
+                    <GridView x:Name="MediaGrid" Grid.Row="2" SelectionMode="Single" CanDragItems="True" IsItemClickEnabled="True"
                               DragItemsStarting="MediaGrid_DragItemsStarting" DoubleTapped="MediaGrid_DoubleTapped" RightTapped="MediaGrid_RightTapped"
                               x:FieldModifier="private">
                         <GridView.ItemTemplate>
@@ -137,7 +149,7 @@
                             </DataTemplate>
                         </GridView.ItemTemplate>
                     </GridView>
-                    <TextBlock x:Name="BinEmpty" Grid.Row="1" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center"
+                    <TextBlock x:Name="BinEmpty" Grid.Row="2" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center"
                                Foreground="{ThemeResource SubtleTextBrush}" Margin="16"
                                Text="Drop videos, music and images here, or press Import. Double-click a file to add it to the timeline." />
                 </Grid>
@@ -151,7 +163,10 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Border Background="{ThemeResource StageBrush}" CornerRadius="8">
-                    <Image x:Name="PreviewImage" Stretch="Uniform" Margin="10" />
+                    <Grid Margin="10">
+                        <Image x:Name="PreviewImage" Stretch="Uniform" />
+                        <views:PreviewOverlay x:Name="Overlay" />
+                    </Grid>
                 </Border>
                 <Grid Grid.Row="1" ColumnSpacing="8" Padding="4,0,4,6">
                     <Grid.ColumnDefinitions>
@@ -195,11 +210,13 @@
                     </Grid.RowDefinitions>
                     <SelectorBar x:Name="RightTabs" SelectionChanged="RightTabs_SelectionChanged">
                         <SelectorBarItem x:Name="InspectorTab" Text="Inspector" IsSelected="True" />
+                        <SelectorBarItem x:Name="GraphTab" Text="Graph" />
                         <SelectorBarItem x:Name="HistoryTab" Text="History" />
                     </SelectorBar>
                     <ScrollViewer x:Name="InspectorScroll" Grid.Row="1" Padding="14,0,14,14">
                         <StackPanel x:Name="InspectorPanel" />
                     </ScrollViewer>
+                    <views:GraphEditor x:Name="Graph" Grid.Row="1" Visibility="Collapsed" />
                     <ListView x:Name="HistoryList" Grid.Row="1" Visibility="Collapsed" SelectionMode="Single" IsItemClickEnabled="True"
                               ItemClick="HistoryList_ItemClick" Padding="4" />
                 </Grid>

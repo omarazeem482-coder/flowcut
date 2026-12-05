@@ -96,9 +96,40 @@ internal static class Ui
         FlowCut.Core.Model.TransitionType.CrossDissolve => "Cross dissolve",
         FlowCut.Core.Model.TransitionType.DipToBlack => "Dip to black",
         FlowCut.Core.Model.TransitionType.DipToWhite => "Dip to white",
-        FlowCut.Core.Model.TransitionType.Wipe => "Wipe",
-        FlowCut.Core.Model.TransitionType.Slide => "Slide",
-        _ => "Push",
+        FlowCut.Core.Model.TransitionType.ZoomIn => "Zoom in",
+        FlowCut.Core.Model.TransitionType.ZoomOut => "Zoom out",
+        FlowCut.Core.Model.TransitionType.WhipPan => "Whip pan",
+        FlowCut.Core.Model.TransitionType.RgbSplit => "RGB split",
+        FlowCut.Core.Model.TransitionType.LightLeak => "Light leak",
+        FlowCut.Core.Model.TransitionType.FilmBurn => "Film burn",
+        FlowCut.Core.Model.TransitionType.BlurDissolve => "Blur dissolve",
+        FlowCut.Core.Model.TransitionType.IrisRound => "Iris",
+        FlowCut.Core.Model.TransitionType.Flip => "Card flip",
+        FlowCut.Core.Model.TransitionType.Ink => "Ink dissolve",
+        var x => x.ToString(),
+    };
+
+    public static string TransitionHint(FlowCut.Core.Model.TransitionType t) => t switch
+    {
+        FlowCut.Core.Model.TransitionType.CrossDissolve => "Smooth blend",
+        FlowCut.Core.Model.TransitionType.DipToBlack => "Fade through black",
+        FlowCut.Core.Model.TransitionType.DipToWhite => "Flash through white",
+        FlowCut.Core.Model.TransitionType.Wipe => "Edge sweeps across",
+        FlowCut.Core.Model.TransitionType.Slide => "New clip slides over",
+        FlowCut.Core.Model.TransitionType.Push => "Pushes the old one out",
+        FlowCut.Core.Model.TransitionType.IrisRound => "Circle opens up",
+        FlowCut.Core.Model.TransitionType.ZoomIn => "Punch in with zoom blur",
+        FlowCut.Core.Model.TransitionType.ZoomOut => "Pull back",
+        FlowCut.Core.Model.TransitionType.Spin => "Spin and swap",
+        FlowCut.Core.Model.TransitionType.WhipPan => "Fast blurred pan",
+        FlowCut.Core.Model.TransitionType.Shake => "Camera shake hit",
+        FlowCut.Core.Model.TransitionType.Flip => "3D-style card flip",
+        FlowCut.Core.Model.TransitionType.BlurDissolve => "Blur out, blur in",
+        FlowCut.Core.Model.TransitionType.Glitch => "Digital glitch",
+        FlowCut.Core.Model.TransitionType.RgbSplit => "Colour channels split",
+        FlowCut.Core.Model.TransitionType.LightLeak => "Warm light flare",
+        FlowCut.Core.Model.TransitionType.FilmBurn => "Burning film flash",
+        _ => "Organic ink spread",
     };
 
     public static Slider Slider(double value, double min, double max, double step) => new()

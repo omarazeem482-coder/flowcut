@@ -1,0 +1,203 @@
+using FlowCut.App.Views;
+using FlowCut.Core.Model;
+using FlowCut.Core.Time;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace FlowCut.App;
+
+/// <summary>Left panel tabs: Media, Text presets, Effects, Transitions, Elements and Get (Phase 3 tools).</summary>
+public sealed partial class MainWindow
+{
+    private string _leftTab = "media";
+
+    private void LeftTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        _leftTab = (sender.SelectedItem?.Tag as string) ?? "media";
+        bool media = _leftTab == "media";
+        MediaHeader.Visibility = media ? Visibility.Visible : Visibility.Collapsed;
+        MediaGrid.Visibility = media ? Visibility.Visible : Visibility.Collapsed;
+        BinEmpty.Visibility = media && _library.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        LibraryPane.Visibility = media ? Visibility.Collapsed : Visibility.Visible;
+        if (!media) BuildLibrary();
+    }
+
+    private void BuildLibrary()
+    {
+        var p = LibraryPanel;
+        p.Children.Clear();
+        switch (_leftTab)
+        {
+            case "text": BuildTextLibrary(p); break;
+            case "effects": BuildEffectsLibrary(p); break;
+            case "transitions": BuildTransitionsLibrary(p); break;
+            case "elements": BuildElementsLibrary(p); break;
+            case "get": BuildGetLibrary(p); break;
+        }
+    }
+
+    private static Grid TileGrid() { var g = new Grid { ColumnSpacing = 6, RowSpacing = 6 }; g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition()); return g; }
+
+    private static void AddTile(Grid g, string title, string subtitle, Action click)
+    {
+        int i = g.Children.Count;
+        if (i % 2 == 0) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var content = new StackPanel { Spacing = 2 };
+        content.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(new TextBlock { Text = subtitle, FontSize = 11, Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
+        var b = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch, Padding = new Thickness(10, 8, 10, 8) };
+        b.Click += (_, _) => click();
+        Grid.SetRow(b, i / 2); Grid.SetColumn(b, i % 2);
+        g.Children.Add(b);
+    }
+
+    // ---------------------------------------------------------------- text
+
+    private void BuildTextLibrary(StackPanel p)
+    {
+        p.Children.Add(Note("Click a style to add it at the playhead, then edit the words in the Inspector."));
+        var g = TileGrid();
+        void Text(string title, string sub, Action<Clip> init) => AddTile(g, title, sub, () => _session.AddGenerated(ClipKind.Text, null, c => { init(c); c.Name = c.Text!.Text.Split('\n')[0]; }));
+        long sec = Flicks.PerSecond;
+        Text("Title", "Big, bold, centred", c => { c.Text!.Text = "Your title"; c.Text.Size = 150; c.Text.Font = "Segoe UI Black"; FadeInOut(c); });
+        Text("Subtitle", "Clean with a box", c => { c.Text!.Text = "A subtitle line"; c.Text.Size = 56; c.Text.Bold = false; c.Text.Background = "#B0000000"; c.Text.Shadow = false; c.Y = 380; });
+        Text("Social caption", "Outlined, punchy", c => { c.Text!.Text = "wait for it…"; c.Text.Size = 90; c.Text.Font = "Arial Black"; c.Text.OutlineWidth = 6; c.Text.Animator = TextAnimator.FadeByWord; c.Text.AnimatorDuration = sec; });
+        Text("Lower third", "Name and role", c => { c.Text!.Text = "Jordan Rivera\nHost"; c.Text.Size = 52; c.Text.Align = TextAlign.Left; c.Text.Background = "#E03A6DF0"; c.X = -520; c.Y = 330; SlideIn(c); });
+        Text("Neon", "Glowing sign", c =>
+        {
+            c.Text!.Text = "neon nights"; c.Text.Size = 140; c.Text.Font = "Segoe Script"; c.Text.Color = "#FFB8F0"; c.Text.Shadow = false;
+            var glow = Effect.Create(EffectType.Glow); glow.Params["threshold"] = 0.2; glow.Params["radius"] = 30; glow.Params["intensity"] = 2.2; c.Effects.Add(glow);
+        });
+        Text("Typewriter", "Letters appear one by one", c => { c.Text!.Text = "Once upon a time…"; c.Text.Size = 80; c.Text.Font = "Consolas"; c.Text.Bold = false; c.Text.Animator = TextAnimator.Typewriter; c.Text.AnimatorDuration = 2 * sec; });
+        Text("Kinetic pop", "Words pop in with overshoot", c =>
+        {
+            c.Text!.Text = "MAKE IT POP"; c.Text.Size = 130; c.Text.Font = "Impact"; c.Text.Color = "#FFE14D"; c.Text.OutlineWidth = 4;
+            Animation.SetKey(c, Prop.Scale, 0, 0.2, 0).Easing = EasingKind.Overshoot;
+            Animation.SetKey(c, Prop.Scale, sec / 2, 1, 0);
+        });
+        Text("Credits roll", "Scrolls up the screen", c =>
+        {
+            c.Text!.Text = "Directed by\nYou\n\nEdited with\nFlowCut"; c.Text.Size = 64; c.Text.Bold = false;
+            c.Duration = 8 * sec;
+            Animation.SetKey(c, Prop.Y, 0, 900, 0).Easing = EasingKind.Linear;
+            Animation.SetKey(c, Prop.Y, 8 * sec, -900, 0);
+        });
+        Text("Slide-up lines", "Each line rises in", c => { c.Text!.Text = "Line one\nLine two\nLine three"; c.Text.Size = 80; c.Text.Animator = TextAnimator.SlideUpByLine; c.Text.AnimatorDuration = (long)(1.5 * sec); });
+        p.Children.Add(g);
+    }
+
+    private static void FadeInOut(Clip c)
+    {
+        long d = c.Duration, s = Flicks.PerSecond / 2;
+        Animation.SetKey(c, Prop.Opacity, 0, 0, 0);
+        Animation.SetKey(c, Prop.Opacity, s, 1, 0);
+        Animation.SetKey(c, Prop.Opacity, d - s, 1, 0);
+        Animation.SetKey(c, Prop.Opacity, d, 0, 0);
+    }
+
+    private static void SlideIn(Clip c)
+    {
+        Animation.SetKey(c, Prop.X, 0, c.X - 500, 0).Easing = EasingKind.EaseOut;
+        Animation.SetKey(c, Prop.X, Flicks.PerSecond / 2, c.X, 0);
+    }
+
+    // ---------------------------------------------------------------- effects
+
+    private void BuildEffectsLibrary(StackPanel p)
+    {
+        p.Children.Add(Note("Click an effect to add it to the selected clip. With nothing selected, it goes on an adjustment layer that affects everything below it."));
+        foreach (var group in EffectCatalog.All.GroupBy(e => e.Category))
+        {
+            p.Children.Add(Ui.Header(group.Key));
+            var g = TileGrid();
+            foreach (var e in group)
+            {
+                var type = e.Type;
+                AddTile(g, e.Name, string.Join(", ", e.Params.Take(2).Select(x => x.Label.Split(' ')[0].ToLower())), () => ApplyEffectFromLibrary(type));
+            }
+            p.Children.Add(g);
+        }
+    }
+
+    private void ApplyEffectFromLibrary(EffectType type)
+    {
+        if (_session.Selected is (Track tr, Clip c) && tr.Kind == TrackKind.Video)
+        {
+            _session.AddEffect(c.Id, type);
+            return;
+        }
+        var adj = _session.AddGenerated(ClipKind.Adjustment, null, a => a.Name = EffectCatalog.Get(type).Name, Math.Max(5 * Flicks.PerSecond, _session.Sequence.Duration - _session.Playhead));
+        if (adj != null) _session.AddEffect(adj.Id, type);
+    }
+
+    // ---------------------------------------------------------------- transitions
+
+    private void BuildTransitionsLibrary(StackPanel p)
+    {
+        p.Children.Add(Note("Select the clip AFTER a cut, then click a transition. Change its length, easing and direction in the Inspector."));
+        var groups = new (string Title, TransitionType[] Types)[]
+        {
+            ("Basic", new[] { TransitionType.CrossDissolve, TransitionType.DipToBlack, TransitionType.DipToWhite, TransitionType.Wipe, TransitionType.Slide, TransitionType.Push, TransitionType.IrisRound }),
+            ("Dynamic", new[] { TransitionType.ZoomIn, TransitionType.ZoomOut, TransitionType.Spin, TransitionType.WhipPan, TransitionType.Shake, TransitionType.Flip, TransitionType.BlurDissolve }),
+            ("Stylized", new[] { TransitionType.Glitch, TransitionType.RgbSplit, TransitionType.LightLeak, TransitionType.FilmBurn, TransitionType.Ink }),
+        };
+        foreach (var (title, types) in groups)
+        {
+            p.Children.Add(Ui.Header(title));
+            var g = TileGrid();
+            foreach (var t in types)
+            {
+                var type = t;
+                AddTile(g, Ui.TransitionName(t), Ui.TransitionHint(t), () => ApplyTransitionFromLibrary(type));
+            }
+            p.Children.Add(g);
+        }
+    }
+
+    private void ApplyTransitionFromLibrary(TransitionType type)
+    {
+        var target = _session.Selected?.Clip;
+        if (target == null && _session.Sequence.MainTrack is Track main)
+            target = main.Clips.Where(c => c.Start > 0).OrderBy(c => Math.Abs(c.Start - _session.Playhead)).FirstOrDefault();
+        if (target == null) { ShowMessage("Add a transition", "Put two clips next to each other, select the second one, then pick a transition."); return; }
+        _session.SetTransition(target.Id, new Transition { Type = type, Duration = target.TransitionIn?.Duration ?? Flicks.PerSecond / 2, Easing = EasingKind.EaseInOut });
+        _session.Select(target.Id);
+    }
+
+    // ---------------------------------------------------------------- elements
+
+    private void BuildElementsLibrary(StackPanel p)
+    {
+        long sec = Flicks.PerSecond;
+        p.Children.Add(Ui.Header("Shapes"));
+        var shapes = TileGrid();
+        void Shape(string title, string sub, Action<Clip> init) => AddTile(shapes, title, sub, () => _session.AddGenerated(ClipKind.Shape, null, c => { init(c); c.Name = title; }));
+        Shape("Rectangle", "Solid box", c => { c.Shape!.Type = ShapeType.Rectangle; });
+        Shape("Rounded box", "Soft corners", c => { c.Shape!.Type = ShapeType.RoundedRectangle; });
+        Shape("Circle", "Filled ellipse", c => { c.Shape!.Type = ShapeType.Ellipse; c.Shape.Width = c.Shape.Height = 400; c.Shape.Fill = "#FFC83D"; });
+        Shape("Draw-on ring", "Stroke that draws itself", c =>
+        {
+            c.Shape!.Type = ShapeType.Ellipse; c.Shape.Width = c.Shape.Height = 420; c.Shape.Fill = null; c.Shape.StrokeWidth = 14; c.Shape.StrokeColor = "#FFFFFF";
+            Animation.SetKey(c, Prop.TrimEnd, 0, 0, 0).Easing = EasingKind.EaseInOut;
+            Animation.SetKey(c, Prop.TrimEnd, sec, 1, 0);
+        });
+        Shape("Dot row", "Repeater of circles", c => { c.Shape!.Type = ShapeType.Ellipse; c.Shape.Width = c.Shape.Height = 60; c.Shape.Copies = 7; c.Shape.CopyOffsetX = 100; c.Shape.Fill = "#60CDFF"; });
+        Shape("Lower-third bar", "Wide strip", c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 900; c.Shape.Height = 120; c.Shape.Fill = "#CC000000"; c.Y = 330; c.X = -420; });
+        p.Children.Add(shapes);
+
+        p.Children.Add(Ui.Header("Layers"));
+        var layers = TileGrid();
+        AddTile(layers, "Colour background", "Solid colour, full frame", () => _session.AddGenerated(ClipKind.Solid));
+        AddTile(layers, "Adjustment layer", "Effects for everything below", () => _session.AddGenerated(ClipKind.Adjustment));
+        p.Children.Add(layers);
+
+        p.Children.Add(Ui.Header("Particles"));
+        var parts = TileGrid();
+        foreach (var (preset, sub) in new[] { (ParticlePreset.Snow, "Gentle falling snow"), (ParticlePreset.Sparks, "Fountain of sparks"), (ParticlePreset.Dust, "Floating dust motes"), (ParticlePreset.Confetti, "Party confetti"), (ParticlePreset.Bubbles, "Rising bubbles") })
+        {
+            var pr = preset;
+            AddTile(parts, preset.ToString(), sub, () => _session.AddGenerated(ClipKind.Particles, null, c => { c.Particles!.Preset = pr; c.Name = pr.ToString(); c.Blend = pr == ParticlePreset.Sparks ? BlendMode.Add : BlendMode.Normal; }));
+        }
+        p.Children.Add(parts);
+    }
+}
