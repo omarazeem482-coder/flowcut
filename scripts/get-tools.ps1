@@ -24,12 +24,18 @@ try {
     Write-Host "yt-dlp $($rel.tag_name) ($($asset.name))"
 } catch { Write-Warning "yt-dlp not bundled: $_ (FlowCut will download it on first use)" }
 
-# whisper.cpp command-line tool
+# whisper.cpp command-line tool. Its Windows builds are published as pre-releases, which
+# "releases/latest" skips, so search the recent releases for the newest one that has the zip.
 try {
-    $rel = Latest "ggml-org/whisper.cpp"
-    $asset = $null
-    if ($Arch -eq "ARM64") { $asset = $rel.assets | Where-Object { $_.name -match 'whisper-bin-arm64\.zip$' } | Select-Object -First 1 }
-    if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -eq "whisper-bin-x64.zip" } | Select-Object -First 1 }
+    $rels = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=20"
+    $asset = $null; $rel = $null
+    foreach ($r in $rels) {
+        $a = $null
+        if ($Arch -eq "ARM64") { $a = $r.assets | Where-Object { $_.name -match 'whisper-bin-arm64\.zip$' } | Select-Object -First 1 }
+        if (-not $a) { $a = $r.assets | Where-Object { $_.name -eq "whisper-bin-x64.zip" } | Select-Object -First 1 }
+        if ($a) { $asset = $a; $rel = $r; break }
+    }
+    if (-not $asset) { throw "no release has whisper-bin-x64.zip" }
     $tmp = Join-Path $env:TEMP ("whisper-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     Invoke-WebRequest $asset.browser_download_url -OutFile "$tmp\w.zip"

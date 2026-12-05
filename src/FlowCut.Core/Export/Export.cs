@@ -136,7 +136,7 @@ public sealed class AudioMixPlan
                 if (baked == null) continue;
             }
             List<(double, double)>? curve = null;
-            if (Animation.IsAnimated(c, Prop.Volume))
+            if (Animation.IsDynamic(c, Prop.Volume))
             {
                 curve = new();
                 int steps = (int)Math.Clamp(Flicks.ToSeconds(c.Duration) * 8, 2, 60); // ffmpeg expressions nest, so keep it modest

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using FlowCut.Core.Analysis;
 using FlowCut.Media;
-using FlowCut.Core.Analysis;
 using Xunit;
 
 namespace FlowCut.Media.Tests;
@@ -186,5 +185,21 @@ public class BackgroundRemovalTests
             Assert.True(right >> 24 < 15, $"right {right:X8}");
         }
         Fixtures.Delete(outPath);
+    }
+}
+
+public class ToolDownloadTests
+{
+    [Fact]
+    public void FindsWhisperZip_InPrereleases()
+    {
+        var json = """
+            [{"tag_name":"v9","prerelease":true,"assets":[{"name":"whisper-bin-Win32.zip","browser_download_url":"u32"}]},
+             {"tag_name":"v8","prerelease":true,"assets":[{"name":"whisper-bin-x64.zip","browser_download_url":"https://x/v8.zip"}]},
+             {"tag_name":"v7","assets":[{"name":"whisper-bin-x64.zip","browser_download_url":"https://x/v7.zip"}]}]
+            """;
+        Assert.Equal("https://x/v8.zip", ToolLocator.FindAsset(json, "whisper-bin-x64.zip"));
+        Assert.Null(ToolLocator.FindAsset("[]", "whisper-bin-x64.zip"));
+        Assert.Null(ToolLocator.FindAsset("{\"message\":\"rate limit\"}", "whisper-bin-x64.zip"));
     }
 }

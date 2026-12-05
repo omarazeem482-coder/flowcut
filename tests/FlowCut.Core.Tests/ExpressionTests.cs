@@ -83,5 +83,18 @@ public class ExpressionTests
         var textLayer = layers.Single(l => l.Kind == LayerKind.Text);
         Assert.Equal(960 + 350, textLayer.Transform.Apply(960, 540).X, 3);
         Assert.Equal(0, Animation.Value(s.Sequence.Find(tag.Id)!.Value.Clip, Prop.X, 0)); // outside a render: falls back
+        Assert.Null(Expressions.ErrorFor(tag.Id, Prop.X));                                  // …without reporting an error
+    }
+
+    [Fact]
+    public void VolumeExpression_ReachesTheExportMix()
+    {
+        var s = Session(Song(4));
+        var c = s.AddToTimeline(s.Project.Media[0].Id)!;
+        s.SetExpression(c.Id, Prop.Volume, "linear(time, 0, 4, 1, 0)");
+        var plan = FlowCut.Core.Export.AudioMixPlan.Build(s.Snapshot());
+        var e = Assert.Single(plan.Entries);
+        Assert.NotNull(e.VolumeCurve);
+        Assert.Equal(0.5, e.VolumeCurve!.First(p => Math.Abs(p.T - 2) < 0.01).V, 2);
     }
 }

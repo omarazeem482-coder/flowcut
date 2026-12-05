@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     private Button? _toolCancel;
     private RemoteInfo? _remote;
     private string? _remoteUrl;
-    private readonly Dictionary<Guid, List<Word>> _transcripts = new();
+    private readonly Dictionary<(Guid Media, long In, long Length), List<Word>> _transcripts = new();
     private WaveInEvent? _mic;
     private WaveFileWriter? _micWriter;
     private string? _micPath;
@@ -227,10 +227,16 @@ public sealed partial class MainWindow
             }
             var media = all.Where(x => !x.EndsWith(".srt", StringComparison.OrdinalIgnoreCase)).ToList();
             var items = media.Count > 0 ? await _library.ImportAsync(media) : new();
-            if (addToTimeline.IsChecked == true) foreach (var it in items) _session.AddToTimeline(it.Asset.Id);
-            if (subs.IsChecked == true)
-                foreach (var srt in Directory.GetFiles(DownloadsDir, "*.srt").Where(x => File.GetLastWriteTime(x) > DateTime.Now.AddMinutes(-30)))
-                    AddSrtCaptions(await File.ReadAllTextAsync(srt, ct), 0);
+            foreach (var it in items)
+            {
+                long offset = 0;
+                if (addToTimeline.IsChecked == true && _session.AddToTimeline(it.Asset.Id) is { } placed) offset = placed.Start;
+                if (subs.IsChecked != true) continue;
+                // yt-dlp names subtitles after the video: "<name>.<lang>.srt"
+                var stem = Path.Combine(Path.GetDirectoryName(it.Asset.Path)!, Path.GetFileNameWithoutExtension(it.Asset.Path));
+                var srt = Directory.GetFiles(Path.GetDirectoryName(it.Asset.Path)!, "*.srt").FirstOrDefault(x => x.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase));
+                if (srt != null) AddSrtCaptions(await File.ReadAllTextAsync(srt, ct), offset);
+            }
             consent.IsChecked = false;
             var msg = media.Count == 0 ? "Nothing was downloaded." : $"Downloaded {media.Count} file{(media.Count == 1 ? "" : "s")} to {DownloadsDir}. They're in your media bin.";
             if (failed.Count > 0) msg += "\n\nThese didn't work:\n" + string.Join("\n", failed);
@@ -319,11 +325,12 @@ public sealed partial class MainWindow
     }
     private async Task<List<Word>?> TranscriptFor(Clip c, MediaAsset m, CancellationToken ct)
     {
-        if (_transcripts.TryGetValue(c.Id, out var cached)) return cached;
+        var key = (c.MediaId, c.SourceIn, c.SourceLength);
+        if (_transcripts.TryGetValue(key, out var cached)) return cached;
         var lang = Ui.Selected<string>(_langBox!) ?? "auto";
         var words = await new Transcriber().TranscribeAsync(m.Path, Sec(c.SourceIn), Sec(c.SourceLength), Ui.Selected<string>(_modelBox!) ?? "ggml-base.bin", lang,
             new Progress<(string Stage, double Fraction)>(x => JobProgress(x.Stage + "…", x.Fraction)), ct);
-        _transcripts[c.Id] = words;
+        _transcripts[key] = words;
         return words;
     }
 
@@ -408,7 +415,8 @@ public sealed partial class MainWindow
                     int hs = c.Text!.HighlightStart, hl = c.Text.HighlightLength; var hc = c.Text.HighlightColor;
                     c.Effects.Clear(); c.Keyframes.Remove(Prop.Scale); c.Text.Animator = TextAnimator.None;
                     StyleCaption(c, look, font, pos, size);
-                    c.Text.HighlightStart = hs; c.Text.HighlightLength = hl; c.Text.HighlightColor = hc;
+                    if (look.Mode == "karaoke") { c.Text.HighlightStart = hs; c.Text.HighlightLength = hl; c.Text.HighlightColor = hc; }
+                    else c.Text.HighlightLength = 0;
                 }
             return true;
         });
@@ -441,7 +449,6 @@ public sealed partial class MainWindow
             int n = 0;
             _session.Execute("Remove filler words", (ed, seq) =>
                 seq.Find(c.Id) is (Track tr, Clip cc) && (n = RangeCutter.RemoveSourceRanges(ed, tr, cc, ranges, Flicks.FromSeconds(0.08))) > 0);
-            _transcripts.Remove(c.Id);
             return $"Removed {n} filler word{(n == 1 ? "" : "s")}. Press Ctrl+Z to undo.";
         });
     }
@@ -554,7 +561,6 @@ public sealed partial class MainWindow
             int n = 0;
             _session.Execute("Remove silences", (ed, seq) =>
                 seq.Find(c.Id) is (Track tr, Clip cc) && (n = RangeCutter.RemoveSourceRanges(ed, tr, cc, ranges, Flicks.FromSeconds(0.1))) > 0);
-            _transcripts.Remove(c.Id);
             return n == 0 ? "Nothing in the selected part of the clip was silent enough." : $"Removed {n} silent part{(n == 1 ? "" : "s")}. Press Ctrl+Z to undo.";
         });
     }
@@ -692,9 +698,11 @@ public sealed partial class MainWindow
             _session.Execute("Clean up voice", (ed, seq) =>
             {
                 if (seq.Find(c.Id) is not (Track, Clip cc)) return false;
-                var a = cc.Clone(); a.Id = Guid.NewGuid(); a.MediaId = it.Asset.Id; a.Keyframes.Clear(); a.Effects.Clear(); a.Masks.Clear();
+                var a = cc.Clone(); a.Id = Guid.NewGuid(); a.MediaId = it.Asset.Id; a.Effects.Clear(); a.Masks.Clear(); a.Keyframes.Remove(Prop.Speed);
                 var track = ed.FindOrCreateFreeTrack(TrackKind.Audio, a.Start, a.End, skipMain: true);
                 cc.Volume = 0;
+                cc.Keyframes.Remove(Prop.Volume); cc.Expressions.Remove(Prop.Volume); // keyframed volume would still be heard
+                a.Keyframes.Clear();
                 return ed.Insert(track, a, ripple: false);
             });
             return "Added the cleaned voice on an audio track and muted the original clip's sound.";

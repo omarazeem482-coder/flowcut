@@ -137,7 +137,7 @@ public static class ShaderHost
         LastError = null;
         try
         {
-            var device = CanvasDevice.GetSharedDevice();
+            var device = RenderDevice.Get();
             var pre = new byte[f.Data.Length];
             for (int i = 0; i < pre.Length; i += 4)
             {

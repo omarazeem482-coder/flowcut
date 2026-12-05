@@ -27,7 +27,7 @@ public static class AudioMixer
             {
                 if (c.IsGenerated) continue;
                 var m = media(c.MediaId);
-                if (m == null || !m.HasAudio || (c.Volume <= 0 && !Animation.IsAnimated(c, Prop.Volume)) || c.Speed <= 0) continue;
+                if (m == null || !m.HasAudio || (c.Volume <= 0 && !Animation.IsDynamic(c, Prop.Volume)) || c.Speed <= 0) continue;
                 yield return (t, c, m);
             }
         }

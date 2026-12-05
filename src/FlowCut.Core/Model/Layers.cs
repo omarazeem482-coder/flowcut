@@ -111,6 +111,9 @@ public static class Animation
 
     public static bool IsAnimated(Clip c, string prop) => c.Keyframes.TryGetValue(prop, out var k) && k.Count > 0;
 
+    /// <summary>Changes over time: keyframed, or driven by an expression.</summary>
+    public static bool IsDynamic(Clip c, string prop) => IsAnimated(c, prop) || (c.Expressions.TryGetValue(prop, out var e) && !string.IsNullOrWhiteSpace(e));
+
     /// <summary>Value of a property at clip-local time <paramref name="lt"/> (keyframes, then any expression).</summary>
     public static double Value(Clip c, string prop, long lt)
     {

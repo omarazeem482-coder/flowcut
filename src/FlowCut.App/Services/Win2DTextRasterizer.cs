@@ -52,7 +52,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
 
     private static BgraFrame Draw(TextLayer t, int width, int height, float scale, double progress)
     {
-        var device = CanvasDevice.GetSharedDevice();
+        var device = RenderDevice.Get();
         using var target = new CanvasRenderTarget(device, width, height, 96);
         using (var ds = target.CreateDrawingSession())
         {

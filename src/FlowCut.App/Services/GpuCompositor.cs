@@ -10,6 +10,24 @@ using Windows.UI;
 namespace FlowCut.App.Services;
 
 /// <summary>
+/// The graphics device used by background rendering (preview, export text, shaders). It is separate from the
+/// one the window's own canvases use, so heavy frames never make the timeline or overlay wait.
+/// </summary>
+public static class RenderDevice
+{
+    private static CanvasDevice? _device;
+    private static readonly object Gate = new();
+    public static CanvasDevice Get()
+    {
+        lock (Gate)
+        {
+            if (_device == null) { _device = new CanvasDevice(); _device.DeviceLost += (_, _) => { lock (Gate) _device = null; }; }
+            return _device;
+        }
+    }
+}
+
+/// <summary>
 /// Preview compositor on the graphics card (Direct2D through Win2D). Layer preparation (decode, effects,
 /// masks) is shared with <see cref="CpuCompositor"/>; transforms, scaling, opacity, blend modes, blur and
 /// transition reveals run on the GPU. Frames it can't reproduce exactly (adjustment layers, ink/iris
@@ -62,7 +80,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
 
     private void DrawGpu(BgraFrame target, IReadOnlyList<Layer> layers, Func<Layer, BgraFrame?> frameFor, uint bg, CompositeContext ctx)
     {
-        _device ??= CanvasDevice.GetSharedDevice();
+        _device ??= RenderDevice.Get();
         int W = target.Width, H = target.Height;
         if (_accum == null || _accum.SizeInPixels.Width != W || _accum.SizeInPixels.Height != H)
         {

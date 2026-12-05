@@ -34,7 +34,7 @@ public static partial class ToolLocator
     }
 
     public static string? YtDlp => Find("yt-dlp");
-    public static string? Whisper => Find("whisper-cli") ?? Find("main");
+    public static string? Whisper => Find("whisper-cli");
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
     static ToolLocator() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("FlowCut/1.0");
@@ -78,7 +78,7 @@ public static partial class ToolLocator
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Install whisper.cpp (whisper-cli) and put it on PATH.");
         var dir = Path.Combine(ToolsDir, "whisper");
         var zip = Path.Combine(ToolsDir, "whisper.zip");
-        await DownloadFileAsync("https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip", zip, progress, ct);
+        await DownloadFileAsync(await FindWhisperZipAsync(ct), zip, progress, ct);
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         ZipFile.ExtractToDirectory(zip, dir);
         File.Delete(zip);
@@ -89,6 +89,29 @@ public static partial class ToolLocator
             File.Copy(f, target, true);
         }
         return Whisper ?? throw new FileNotFoundException("whisper-cli.exe was not found in the downloaded package.");
+    }
+
+    /// <summary>
+    /// whisper.cpp publishes its Windows builds as pre-releases, which GitHub's "latest" link skips,
+    /// so look through recent releases for the newest whisper-bin-x64.zip (x64 also runs on Windows on ARM).
+    /// </summary>
+    public static async Task<string> FindWhisperZipAsync(CancellationToken ct)
+    {
+        var json = await Http.GetStringAsync("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=20", ct);
+        return FindAsset(json, "whisper-bin-x64.zip") ?? throw new InvalidOperationException("Couldn't find the speech engine download. Try again later.");
+    }
+
+    /// <summary>The download URL of the first asset with this name in a GitHub releases list (newest first).</summary>
+    public static string? FindAsset(string releasesJson, string name)
+    {
+        using var doc = JsonDocument.Parse(releasesJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
+        foreach (var rel in doc.RootElement.EnumerateArray())
+            if (rel.TryGetProperty("assets", out var assets))
+                foreach (var a in assets.EnumerateArray())
+                    if (a.TryGetProperty("name", out var n) && n.GetString() == name && a.TryGetProperty("browser_download_url", out var u))
+                        return u.GetString();
+        return null;
     }
 
     /// <summary>Speech model files, smallest first.</summary>

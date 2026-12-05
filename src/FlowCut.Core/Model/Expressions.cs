@@ -53,6 +53,7 @@ public static class Expressions
             Errors.TryRemove((c.Id, prop), out _);
             return v;
         }
+        catch (NoContext) { return keyed; } // e.g. the Inspector showing a value: not an error in the expression
         catch (ExprException e)
         {
             Errors[(c.Id, prop)] = e.Message;
@@ -61,7 +62,8 @@ public static class Expressions
         finally { _depth--; }
     }
 
-    public sealed class ExprException(string message) : Exception(message);
+    public class ExprException(string message) : Exception(message);
+    private sealed class NoContext() : ExprException("No sequence");
 
     private sealed record Ctx(Clip Clip, string Prop, long Lt, double Value)
     {
@@ -318,7 +320,7 @@ public static class Expressions
                 case "layer":
                 {
                     var nm = S(0, "");
-                    var seq = CurrentSequence ?? throw new ExprException("layer() links only work in the preview and export.");
+                    var seq = CurrentSequence ?? throw new NoContext();
                     var other = seq.Tracks.SelectMany(t => t.Clips).FirstOrDefault(x => string.Equals(x.Name, nm, StringComparison.OrdinalIgnoreCase) && x.Id != c.Clip.Id)
                         ?? throw new ExprException($"No layer named \"{nm}\".");
                     return new LayerRef(other, c.Clip.Start + c.Lt - other.Start);

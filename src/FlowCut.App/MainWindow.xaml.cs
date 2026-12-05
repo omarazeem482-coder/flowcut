@@ -245,7 +245,28 @@ public sealed partial class MainWindow : Window
             CompBar.IsOpen = comp != null;
             if (comp != null) { CompBar.Title = "Editing precomp"; CompBar.Message = comp.Name; }
         }
-        if ((c & SessionChange.Selection) != 0 || ((c & SessionChange.Structure) != 0 && !_fromInspector)) BuildInspector();
+        // Rebuilding the Inspector is heavy: do it at once when the selection changes, but only after
+        // edits settle when something else changed (dragging in the preview or timeline sends many edits a second).
+        var selNow = _session.SelectedClipId;
+        if ((c & SessionChange.Selection) != 0 && selNow != _inspectorFor) { _inspectorFor = selNow; _inspectorTimer?.Stop(); BuildInspector(); }
+        else if (((c & SessionChange.Structure) != 0 && !_fromInspector) || (c & SessionChange.Selection) != 0) ScheduleInspector();
+    }
+
+    private Guid? _inspectorFor;
+    private DispatcherQueueTimer? _inspectorTimer;
+
+    private void ScheduleInspector()
+    {
+        if (_inspectorTimer == null)
+        {
+            _inspectorTimer = DispatcherQueue.CreateTimer();
+            _inspectorTimer.Interval = TimeSpan.FromMilliseconds(180);
+            _inspectorTimer.IsRepeating = false;
+            _inspectorTimer.Tick += (_, _) => BuildInspector();
+        }
+        RefreshAnimatedValues(); // cheap: keep visible numbers live meanwhile
+        _inspectorTimer.Stop();
+        _inspectorTimer.Start();
     }
 
     private void RefreshAll()

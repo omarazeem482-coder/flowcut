@@ -84,6 +84,15 @@ public sealed partial class MainWindow
         bool has = c.Expressions.TryGetValue(prop, out var current);
         var btn = new Button { Content = new TextBlock { Text = "ƒx", FontSize = 12, FontStyle = Windows.UI.Text.FontStyle.Italic, FontWeight = has ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal }, Padding = new Thickness(6, 3, 6, 3), MinWidth = 0 };
         ToolTipService.SetToolTip(btn, has ? "Expression: " + current : "Add an expression or behaviour (wiggle, loop, spin…)");
+        var flyout = new Flyout();
+        btn.Flyout = flyout;
+        // The editor is built only when opened: the Inspector has many rows and is rebuilt often.
+        flyout.Opening += (_, _) => { if (flyout.Content == null) flyout.Content = BuildExpressionPanel(id, prop, current); };
+        return btn;
+    }
+
+    private StackPanel BuildExpressionPanel(Guid id, string prop, string? current)
+    {
         var panel = new StackPanel { Spacing = 8, Width = 330 };
         panel.Children.Add(new TextBlock { Text = "Behaviours", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         var box = new TextBox { Text = current ?? "", PlaceholderText = "e.g. wiggle(2, 30)", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), AcceptsReturn = false };
@@ -125,8 +134,7 @@ public sealed partial class MainWindow
         box.TextChanged += (_, _) => Show();
         box.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { if (Expressions.Validate(box.Text) == null) _session.SetExpression(id, prop, box.Text); Show(); } };
         Show();
-        btn.Flyout = new Flyout { Content = panel };
-        return btn;
+        return panel;
     }
 
     /// <summary>Called when the playhead moves: animated values change over time.</summary>
@@ -326,14 +334,25 @@ public sealed partial class MainWindow
         // FlowCut's fonts first (each shown in itself), then everything installed on the PC.
         var font = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 460 };
         var bundled = Services.FontInstaller.BundledFamilies;
-        void Head(string text) => font.Items.Add(new ComboBoxItem { Content = text, IsEnabled = false, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        if (bundled.Count > 0) Head("FLOWCUT FONTS");
-        foreach (var f in bundled)
-            font.Items.Add(new ComboBoxItem { Tag = f, Content = new TextBlock { Text = f, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(f), FontSize = 15 } });
-        Head("ON THIS PC");
-        foreach (var f in _fonts.Except(bundled)) font.Items.Add(new ComboBoxItem { Tag = f, Content = f });
-        font.SelectedItem = font.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag as string == t.Font);
-        font.SelectionChanged += (_, _) => { if (font.SelectedItem is ComboBoxItem { Tag: string f }) FromInspector(() => _session.UpdateClip(id, "Font", c => c.Text!.Font = f)); };
+        // Only the current font is created up front; the full list (hundreds of fonts) is filled in when the list opens.
+        var currentItem = new ComboBoxItem { Tag = t.Font, Content = new TextBlock { Text = t.Font, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(t.Font), FontSize = 15 } };
+        font.Items.Add(currentItem);
+        font.SelectedItem = currentItem;
+        bool filled = false;
+        font.DropDownOpened += (_, _) =>
+        {
+            if (filled) return;
+            filled = true;
+            var sel = font.SelectedItem as ComboBoxItem;
+            void Head(string text) => font.Items.Add(new ComboBoxItem { Content = text, IsEnabled = false, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            if (bundled.Count > 0) Head("FLOWCUT FONTS");
+            foreach (var f in bundled.Where(f => f != t.Font))
+                font.Items.Add(new ComboBoxItem { Tag = f, Content = new TextBlock { Text = f, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(f), FontSize = 15 } });
+            Head("ON THIS PC");
+            foreach (var f in _fonts.Except(bundled).Where(f => f != t.Font)) font.Items.Add(new ComboBoxItem { Tag = f, Content = f });
+            font.SelectedItem = sel;
+        };
+        font.SelectionChanged += (_, _) => { if (font.SelectedItem is ComboBoxItem { Tag: string f } && f != t.Font) FromInspector(() => _session.UpdateClip(id, "Font", c => c.Text!.Font = f)); };
         p.Children.Add(Ui.Row("Font", font));
         p.Children.Add(Ui.Row("Size", Num(t.Size, 4, 1000, 2, 0, v => _session.UpdateClip(id, "Text size", c => c.Text!.Size = v))));
         p.Children.Add(Ui.Row("Colour", ColorButton(t.Color, false, v => _session.UpdateClip(id, "Text colour", c => c.Text!.Color = v))));

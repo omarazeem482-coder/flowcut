@@ -26,7 +26,7 @@ public partial class App : Application
         if (Environment.GetCommandLineArgs().Contains("--install-fonts"))
         {
             FontInstaller.InstallBundled();
-            Exit();
+            Environment.Exit(0); // no window was opened; leave at once so setup never waits on us
             return;
         }
         // Zip users (or anyone missing a font): install in the background; new fonts show up after a restart.
