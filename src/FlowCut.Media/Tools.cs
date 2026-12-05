@@ -554,6 +554,18 @@ public static class BackgroundRemover
 
 public static class StillCutout
 {
+    /// <summary>Saves a rendered frame as a PNG (keeps transparency).</summary>
+    public static async Task SavePngAsync(BgraFrame f, string path, CancellationToken ct = default)
+    {
+        var psi = ProcessRunner.Info(FfmpegLocator.Ffmpeg, new[] { "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{f.Width}x{f.Height}", "-i", "pipe:0", "-frames:v", "1", path }, stdin: true);
+        using var p = Process.Start(psi)!;
+        var err = ProcessRunner.DrainStderr(p);
+        await p.StandardInput.BaseStream.WriteAsync(f.Data, ct);
+        p.StandardInput.Close();
+        await p.WaitForExitAsync(ct);
+        if (p.ExitCode != 0) throw new InvalidOperationException("Couldn't save the picture: " + err);
+    }
+
     /// <summary>Background removal for a picture: writes a PNG with transparency.</summary>
     public static async Task ProcessAsync(FlowCut.Core.Model.MediaAsset m, ISegmenter seg, MatteRefiner refiner, string outPng, CancellationToken ct, int maxSize = 4096)
     {

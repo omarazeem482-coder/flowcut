@@ -391,6 +391,8 @@ public sealed class Mask
     public double Expansion { get; set; }
     public bool Invert { get; set; }
     public double Opacity { get; set; } = 1;
+    /// <summary>The clip's crop (set by the Crop controls, shown separately from user masks).</summary>
+    public bool IsCrop { get; set; }
     /// <summary>For <see cref="MaskShape.Path"/>: the closed bezier outline.</summary>
     public List<MaskPoint> Points { get; set; } = new();
     public Mask Clone() { var m = (Mask)MemberwiseClone(); m.Points = Points.Select(p => p.Clone()).ToList(); return m; }

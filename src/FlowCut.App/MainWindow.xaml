@@ -195,6 +195,9 @@
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
                         <TextBlock x:Name="RateText" VerticalAlignment="Center" Foreground="{ThemeResource SubtleTextBrush}" FontSize="12" />
+                        <Button Click="Snapshot_Click" ToolTipService.ToolTip="Save this frame as a picture (PNG, full size)">
+                            <FontIcon FontFamily="{StaticResource IconFont}" Glyph="&#xE722;" FontSize="13" />
+                        </Button>
                         <Button x:Name="RamButton" Click="RamPreview_Click" ToolTipService.ToolTip="RAM preview (Ctrl+Enter): render ahead into memory, then play smoothly">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon FontFamily="{StaticResource IconFont}" Glyph="&#xE945;" FontSize="13" />

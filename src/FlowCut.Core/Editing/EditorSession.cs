@@ -640,6 +640,18 @@ public sealed class EditorSession
         return placed;
     }
 
+    /// <summary>Crops the clip by fractions of its own size from each side (0 = no crop). All zero removes the crop.</summary>
+    public bool SetCrop(Guid clipId, double left, double top, double right, double bottom) => Execute("Crop", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        left = Math.Clamp(left, 0, 0.95); top = Math.Clamp(top, 0, 0.95);
+        right = Math.Clamp(right, 0, 0.95 - left); bottom = Math.Clamp(bottom, 0, 0.95 - top);
+        c.Masks.RemoveAll(m => m.IsCrop);
+        if (left + top + right + bottom > 1e-6)
+            c.Masks.Insert(0, new Mask { IsCrop = true, Shape = MaskShape.Rectangle, X = left, Y = top, W = 1 - left - right, H = 1 - top - bottom, Feather = 0 });
+        return true;
+    }, "crop:" + clipId);
+
     /// <summary>Applies a one-click filter (look) to a clip, replacing its previous filter; null removes it.</summary>
     public bool ApplyFilter(Guid clipId, string? filterId) => Execute(filterId == null ? "Remove filter" : "Filter: " + filterId, (_, seq) =>
     {

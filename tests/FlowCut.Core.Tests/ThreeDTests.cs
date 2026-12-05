@@ -264,3 +264,23 @@ public class FilterPresetTests
         Assert.Single(s.Sequence.Find(c.Id)!.Value.Clip.Effects);
     }
 }
+
+public class CropTests
+{
+    [Fact]
+    public void Crop_HidesTheEdges_AndReplacesItself()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        s.SetCanvas(100, 100);
+        var c = s.AddGenerated(ClipKind.Solid, 0, x => x.SolidColor = "#FFFFFF", S(1))!;
+        Assert.True(s.SetCrop(c.Id, 0.25, 0, 0, 0.5));
+        Assert.True(s.SetCrop(c.Id, 0.2, 0, 0, 0.5));
+        Assert.Single(s.Sequence.Find(c.Id)!.Value.Clip.Masks);
+        var f = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor()).Render(s.Snapshot(), 0, 100, 100);
+        Assert.Equal(0u, f.GetPixel(10, 20) & 0xFF);   // cropped from the left
+        Assert.Equal(255u, f.GetPixel(30, 20) & 0xFF);
+        Assert.Equal(0u, f.GetPixel(50, 80) & 0xFF);   // cropped from the bottom
+        Assert.True(s.SetCrop(c.Id, 0, 0, 0, 0));
+        Assert.Empty(s.Sequence.Find(c.Id)!.Value.Clip.Masks);
+    }
+}

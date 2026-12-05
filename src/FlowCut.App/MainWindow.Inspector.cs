@@ -240,6 +240,26 @@ public sealed partial class MainWindow
                     c.X = c.Y = c.Rotation = 0; c.Scale = 1; c.AnchorX = c.AnchorY = 0.5;
                 });
                 p.Children.Add(reset);
+                if (clip.Kind is ClipKind.Media or ClipKind.Precomp)
+                {
+                    var cm = clip.Masks.FirstOrDefault(m => m.IsCrop);
+                    double cl = cm?.X ?? 0, ct = cm?.Y ?? 0, cr = cm == null ? 0 : 1 - cm.X - cm.W, cb = cm == null ? 0 : 1 - cm.Y - cm.H;
+                    var crop = new Expander { Header = cm == null ? "Crop" : "Crop (on)", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                    var cpanel = new StackPanel();
+                    Slider CS(string label, double v, Action<double> set)
+                    {
+                        var sl = Ui.Slider(Math.Round(v * 100), 0, 90, 1);
+                        sl.ValueChanged += (_, e) => { set(e.NewValue / 100); FromInspector(() => _session.SetCrop(id, cl, ct, cr, cb)); };
+                        cpanel.Children.Add(Ui.Row(label, sl));
+                        return sl;
+                    }
+                    CS("Left %", cl, v => cl = v); CS("Right %", cr, v => cr = v); CS("Top %", ct, v => ct = v); CS("Bottom %", cb, v => cb = v);
+                    var none = new Button { Content = "Reset crop" };
+                    none.Click += (_, _) => _session.SetCrop(id, 0, 0, 0, 0);
+                    cpanel.Children.Add(none);
+                    crop.Content = cpanel;
+                    p.Children.Add(crop);
+                }
                 if (clip.Kind == ClipKind.Camera)
                 {
                     p.Children.Add(Ui.Header("Camera"));
@@ -624,7 +644,7 @@ public sealed partial class MainWindow
         pen.Click += (_, _) => { Overlay.StartPen(id); Overlay.Focus(FocusState.Programmatic); };
         adds.Children.Add(rect); adds.Children.Add(ell); adds.Children.Add(pen);
         p.Children.Add(adds);
-        foreach (var m in clip.Masks)
+        foreach (var m in clip.Masks.Where(m => !m.IsCrop))
         {
             var mid = m.Id;
             var body = new StackPanel();

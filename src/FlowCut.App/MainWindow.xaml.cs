@@ -559,6 +559,29 @@ public sealed partial class MainWindow : Window
     private void CloseComp_Click(object sender, RoutedEventArgs e) => _session.CloseComp();
     private void RamPreview_Click(object sender, RoutedEventArgs e) => _ = RamPreviewAsync();
 
+    /// <summary>Saves the frame at the playhead, full size, as a PNG.</summary>
+    private async void Snapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (!FfmpegLocator.Available) { await AskForFfmpegAsync(); return; }
+        var picker = new FileSavePicker { SuggestedFileName = $"{_session.Project.Name} {Timecode.Short(_session.Playhead).Replace(':', '.')}", SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+        picker.FileTypeChoices.Add("PNG picture", new List<string> { ".png" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        var snap = _session.Snapshot();
+        long t = _session.Playhead;
+        try
+        {
+            await Task.Run(async () =>
+            {
+                using var reader = new FfmpegFrameReader();
+                var frame = new FrameRenderer(reader, new CpuCompositor(), _textRasterizer).Render(snap, t, snap.Sequence.Width, snap.Sequence.Height);
+                await StillCutout.SavePngAsync(frame, file.Path);
+            });
+        }
+        catch (Exception ex) { ShowMessage("Save frame", ex.Message); }
+    }
+
     private CancellationTokenSource? _ramCts;
 
     /// <summary>Renders from the playhead into memory (press again to stop), then plays from where it started.</summary>
