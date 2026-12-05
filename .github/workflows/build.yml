@@ -51,10 +51,21 @@ jobs:
           dotnet publish src/FlowCut.App/FlowCut.App.csproj -c Release -p:Platform=${{ matrix.arch }} -r $rid --self-contained true -o dist/FlowCut-${{ matrix.arch }}
           Compress-Archive -Path dist/FlowCut-${{ matrix.arch }}/* -DestinationPath dist/FlowCut-${{ matrix.arch }}.zip
 
+      - name: Build installer (FlowCut-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /DArch=${{ matrix.arch }} /DAppVersion=0.1.${{ github.run_number }} installer/FlowCut.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Get-Item dist/FlowCut-Setup-${{ matrix.arch }}.exe | Format-List Name, Length
+
       - uses: actions/upload-artifact@v4
         with:
           name: FlowCut-${{ matrix.arch }}
-          path: dist/FlowCut-${{ matrix.arch }}.zip
+          path: |
+            dist/FlowCut-Setup-${{ matrix.arch }}.exe
+            dist/FlowCut-${{ matrix.arch }}.zip
 
       # Every successful build of main becomes a downloadable release:
       # https://github.com/<owner>/flowcut/releases/latest/download/FlowCut-x64.zip
@@ -67,6 +78,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           make_latest: true
           body: |
-            Windows build of FlowCut. Download the zip for your PC (x64 for most PCs, ARM64 for Snapdragon laptops),
-            unzip it, and run FlowCut.exe. Nothing else to install.
-          files: dist/FlowCut-${{ matrix.arch }}.zip
+            **Download FlowCut-Setup-x64.exe** (most PCs) or FlowCut-Setup-ARM64.exe (Snapdragon laptops), double-click it, and FlowCut opens when setup finishes.
+            The .zip files are portable copies: extract them and run FlowCut.exe inside.
+          files: |
+            dist/FlowCut-Setup-${{ matrix.arch }}.exe
+            dist/FlowCut-${{ matrix.arch }}.zip
