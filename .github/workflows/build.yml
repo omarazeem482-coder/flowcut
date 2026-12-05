@@ -66,12 +66,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           Get-Item dist/FlowCut-Setup-${{ matrix.arch }}.exe | Format-List Name, Length
 
+      - name: Build Microsoft Store package (.msix)
+        shell: pwsh
+        run: ./scripts/pack-msix.ps1 -Source dist/FlowCut-${{ matrix.arch }} -Arch ${{ matrix.arch }} -Version "1.0.${{ github.run_number }}.0"
+
       - uses: actions/upload-artifact@v4
         with:
           name: FlowCut-${{ matrix.arch }}
           path: |
             dist/FlowCut-Setup-${{ matrix.arch }}.exe
             dist/FlowCut-${{ matrix.arch }}.zip
+            dist/FlowCut-${{ matrix.arch }}.msix
 
   # Publish only when every architecture built and tested successfully.
   release:
@@ -92,4 +97,5 @@ jobs:
           body: |
             **Download FlowCut-Setup-x64.exe** (most PCs) or FlowCut-Setup-ARM64.exe (Snapdragon laptops), double-click it, and FlowCut opens when setup finishes.
             The .zip files are portable copies: extract them and run FlowCut.exe inside.
+            The .msix files are for submitting to the Microsoft Store (they are unsigned, so they will not install by double-clicking).
           files: dist/*

@@ -258,6 +258,13 @@ public sealed partial class VideoDownloader
     public async Task<string> UpdateAsync(CancellationToken ct)
     {
         var exe = await ToolLocator.EnsureYtDlpAsync(null, ct);
+        // The app's own folder can be read-only (Microsoft Store installs), so update a per-user copy.
+        if (!Path.GetFullPath(exe).StartsWith(Path.GetFullPath(ToolLocator.ToolsDir), StringComparison.OrdinalIgnoreCase))
+        {
+            var copy = Path.Combine(Directory.CreateDirectory(ToolLocator.ToolsDir).FullName, Path.GetFileName(exe));
+            File.Copy(exe, copy, overwrite: true);
+            exe = copy;
+        }
         var (_, o, e) = await ProcessRunner.RunAsync(exe, new[] { "-U" }, ct);
         return (o + e).Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
     }
