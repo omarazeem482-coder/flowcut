@@ -67,11 +67,17 @@ jobs:
             dist/FlowCut-Setup-${{ matrix.arch }}.exe
             dist/FlowCut-${{ matrix.arch }}.zip
 
-      # Every successful build of main becomes a downloadable release:
-      # https://github.com/<owner>/flowcut/releases/latest/download/FlowCut-x64.zip
-      - name: Publish release
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: softprops/action-gh-release@v2
+  # Publish only when every architecture built and tested successfully.
+  release:
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
           name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('FlowCut build {0}', github.run_number) }}
@@ -80,6 +86,4 @@ jobs:
           body: |
             **Download FlowCut-Setup-x64.exe** (most PCs) or FlowCut-Setup-ARM64.exe (Snapdragon laptops), double-click it, and FlowCut opens when setup finishes.
             The .zip files are portable copies: extract them and run FlowCut.exe inside.
-          files: |
-            dist/FlowCut-Setup-${{ matrix.arch }}.exe
-            dist/FlowCut-${{ matrix.arch }}.zip
+          files: dist/*

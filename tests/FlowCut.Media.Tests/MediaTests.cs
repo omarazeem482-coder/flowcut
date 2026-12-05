@@ -50,6 +50,12 @@ internal static class Fixtures
     });
 
     public static string Path_(string name) => Path.Combine(DirLazy.Value, name);
+
+    /// <summary>Windows can hold a file for a moment after the last reader exits.</summary>
+    public static void Delete(string path)
+    {
+        for (int i = 0; i < 30; i++) { try { File.Delete(path); return; } catch (IOException) { Thread.Sleep(100); } }
+    }
     public static Task<MediaAsset> Probe(string name) => new FfprobeMediaProbe().ProbeAsync(Path_(name));
 
     /// <summary>Expected 8-bit value for frame n of counter.mp4 (gray source is full range, so luma maps straight through).</summary>
@@ -350,15 +356,12 @@ public class Phase2ExportTests
         Assert.True(info.HasAudio);
         Assert.InRange(Flicks.ToSeconds(info.Duration), 1.9, 2.15);
         // The volume envelope reaches silence by the end.
-        using var ar = new FfmpegAudioReader();
         var buf = new float[2400 * 2];
-        ar.Read(info, Guid.NewGuid(), Flicks.FromSeconds(0.1), buf, 2400);
-        double start = buf.Max(Math.Abs);
-        using var ar2 = new FfmpegAudioReader();
-        ar2.Read(info, Guid.NewGuid(), Flicks.FromSeconds(1.9), buf, 2400);
-        double end = buf.Max(Math.Abs);
+        double start, end;
+        using (var ar = new FfmpegAudioReader()) { ar.Read(info, Guid.NewGuid(), Flicks.FromSeconds(0.1), buf, 2400); start = buf.Max(Math.Abs); }
+        using (var ar2 = new FfmpegAudioReader()) { ar2.Read(info, Guid.NewGuid(), Flicks.FromSeconds(1.9), buf, 2400); end = buf.Max(Math.Abs); }
         Assert.True(start > 0.05 && end < start * 0.25, $"start {start}, end {end}");
-        File.Delete(path);
+        Fixtures.Delete(path);
     }
 
     [FfmpegFact]
@@ -367,22 +370,22 @@ public class Phase2ExportTests
         var (s, _) = await Project();
         var gif = await Export(s, VideoCodec.Gif, ".gif");
         Assert.True(new FileInfo(gif).Length > 1000);
-        File.Delete(gif);
+        Fixtures.Delete(gif);
 
         var png = await Export(s, VideoCodec.PngSequence, ".png");
         var dir = Path.GetDirectoryName(png)!;
         var frames = Directory.GetFiles(dir, Path.GetFileNameWithoutExtension(png) + "_*.png");
         Assert.InRange(frames.Length, 59, 61);
-        foreach (var f in frames) File.Delete(f);
+        foreach (var f in frames) Fixtures.Delete(f);
 
         var mov = await Export(s, VideoCodec.ProRes4444, ".mov");
         var (_, json, _) = await ProcessRunner.RunAsync(FfmpegLocator.Ffprobe, new[] { "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", mov });
         Assert.Contains("yuva444p", json);
-        File.Delete(mov);
+        Fixtures.Delete(mov);
 
         var webm = await Export(s, VideoCodec.WebmVp9Alpha, ".webm");
         Assert.True(new FileInfo(webm).Length > 1000);
-        File.Delete(webm);
+        Fixtures.Delete(webm);
     }
 
     [Fact]
