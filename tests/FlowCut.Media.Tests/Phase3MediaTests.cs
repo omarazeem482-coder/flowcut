@@ -203,3 +203,28 @@ public class ToolDownloadTests
         Assert.Null(ToolLocator.FindAsset("{\"message\":\"rate limit\"}", "whisper-bin-x64.zip"));
     }
 }
+
+public class StabilizeTests
+{
+    [FfmpegFact]
+    public async Task Stabilize_MakesASteadyCopy()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "flowcut-media-tests");
+        Directory.CreateDirectory(dir);
+        var shaky = Path.Combine(dir, "shaky.mp4");
+        if (!File.Exists(shaky))
+        {
+            var psi = new ProcessStartInfo(FfmpegLocator.Ffmpeg) { RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=240x160:r=25:d=2",
+                "-vf", "crop=200:130:20+12*sin(n*1.7):15+10*cos(n*2.3)", "-c:v", "libx264", "-pix_fmt", "yuv420p", shaky }) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!; p.StandardError.ReadToEnd(); p.WaitForExit();
+        }
+        var outPath = Path.Combine(dir, $"stab-{Guid.NewGuid():N}.mp4");
+        var (exit, err) = await MediaAnalyzer.StabilizeAsync(shaky, outPath, 20, default);
+        Assert.True(exit == 0, err);
+        var info = await new FfprobeMediaProbe().ProbeAsync(outPath);
+        Assert.Equal(200, info.Width);
+        Assert.InRange(FlowCut.Core.Time.Flicks.ToSeconds(info.Duration), 1.8, 2.2);
+        Fixtures.Delete(outPath);
+    }
+}

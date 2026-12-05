@@ -134,3 +134,34 @@ public class CornerPinTests
         Assert.Equal(0u, f.GetPixel(50, 50) & 0xFF);
     }
 }
+
+public class MotionBlurTests
+{
+    [Fact]
+    public void MovingLayer_Smears_StillLayer_StaysSharp()
+    {
+        var s = new EditorSession();
+        s.SetCanvas(200, 50);
+        var box = s.AddGenerated(ClipKind.Shape, 0, c =>
+        {
+            c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 20; c.Shape.Height = 50; c.Shape.Fill = "#FFFFFF";
+            Animation.SetKey(c, Prop.X, 0, -60, 0).Easing = EasingKind.Linear;
+            Animation.SetKey(c, Prop.X, S(1), 60 * 29, 0); // 60 px per frame at 30 fps
+        }, S(1))!;
+        var r = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor());
+        long t = s.Sequence.Rate.FrameToTime(1);
+        var sharp = r.Render(s.Snapshot(), t, 200, 50);
+        int Grey(BgraFrame f) => Enumerable.Range(0, 200).Count(x => (f.GetPixel(x, 25) & 0xFF) is > 20 and < 235);
+        Assert.InRange(Grey(sharp), 0, 2);
+
+        s.UpdateClip(box.Id, "mb", c => c.MotionBlur = true);
+        var blurred = r.Render(s.Snapshot(), t, 200, 50);
+        Assert.InRange(Grey(blurred), 40, 80);            // ~half a frame of travel (180° shutter) is smeared on each side
+        long white = Enumerable.Range(0, 200).Sum(x => (long)(blurred.GetPixel(x, 25) & 0xFF));
+        Assert.InRange(white, 20 * 255 * 0.9, 20 * 255 * 1.1); // same total brightness: it's spread, not added
+
+        s.UpdateClip(box.Id, "still", c => c.Keyframes.Clear());
+        var still = r.Render(s.Snapshot(), t, 200, 50);
+        Assert.InRange(Grey(still), 0, 2);                 // switch on but not moving: no blur and no extra work
+    }
+}

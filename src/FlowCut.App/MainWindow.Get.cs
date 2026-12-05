@@ -883,6 +883,14 @@ public sealed partial class MainWindow
     private void BuildEnhanceTools(StackPanel p)
     {
         var body = Body(Group(p, "Enhance", "Makes a new, improved copy of the clip's file and swaps it in."));
+        var smooth = Ui.Slider(20, 5, 60, 1);
+        body.Children.Add(Ui.Row("Steadiness", smooth));
+        body.Children.Add(ToolButton("Stabilize shaky footage", () => _ = Enhance("stabilize", async m =>
+            {
+                var (e, err) = await MediaAnalyzer.StabilizeAsync(m.Path, OutFor(m, "stabilized"), (int)smooth.Value, _toolCts!.Token);
+                return (e, "", err);
+            }, "stabilized"),
+            "Smooths out handheld shake (like Warp Stabilizer). Higher steadiness = calmer camera, slightly more zoom."));
         body.Children.Add(ToolButton("Smooth slow motion (60 fps)", () => _ = Enhance("smooth", m => MediaAnalyzer.InterpolateAsync(m.Path, OutFor(m, "smooth 60fps"), 60, _toolCts!.Token), "smooth 60fps"),
             "Creates in-between frames so slowed-down clips look fluid. Slow, but worth it."));
         body.Children.Add(ToolButton("Upscale to 1080p", () => _ = Enhance("upscale", m => MediaAnalyzer.UpscaleAsync(m.Path, OutFor(m, "1080p"), 1080, _toolCts!.Token), "1080p")));
@@ -894,7 +902,7 @@ public sealed partial class MainWindow
     private Task Enhance(string what, Func<MediaAsset, Task<(int Exit, string Out, string Err)>> run, string tag)
     {
         if (SelectedMedia("Select a video clip on the timeline first.", video: true) is not (Track _, Clip c, MediaAsset m)) return Task.CompletedTask;
-        return RunJob(what == "smooth" ? "Smooth slow motion" : "Upscale", async ct =>
+        return RunJob(what switch { "smooth" => "Smooth slow motion", "stabilize" => "Stabilize", _ => "Upscale" }, async ct =>
         {
             JobProgress("Processing… this can take a while for long clips", null);
             var (exit, _, err) = await run(m);

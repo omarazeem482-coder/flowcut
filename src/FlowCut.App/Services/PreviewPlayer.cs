@@ -42,7 +42,7 @@ public sealed class PreviewPlayer : IDisposable
         _session = session;
         _ui = ui;
         _text = text;
-        _renderer = new FrameRenderer(_reader, Gpu, text);
+        _renderer = new FrameRenderer(_reader, Gpu, text) { MotionBlurQuality = 4 }; // export and RAM preview use the full quality
         _snap = session.Snapshot();
         session.Changed += OnSessionChanged;
         _thread = new Thread(Worker) { IsBackground = true, Name = "FlowCut preview", Priority = ThreadPriority.AboveNormal };

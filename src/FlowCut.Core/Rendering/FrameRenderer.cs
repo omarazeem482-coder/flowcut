@@ -31,12 +31,96 @@ public sealed class FrameRenderer
         var seq = snap.Sequence;
         var canvas = reuse != null && reuse.Width == width && reuse.Height == height ? reuse : new BgraFrame(width, height);
         var layers = FrameEvaluator.Evaluate(seq, snap.FindMedia, t);
-        double k = width / (double)seq.Width;
-        var ctx = new CompositeContext(seq.Width, seq.Height, Flicks.ToSeconds(t), Transparent);
-        _compositor.Composite(canvas, layers, l => FrameFor(l, width, height, k, snap), seq.BackgroundArgb(), ctx);
+        var samples = MotionBlurSamples(snap, layers, t);
+        if (samples == null) Draw(canvas, snap, layers, t);
+        else Blend(canvas, snap, samples);
         canvas.Time = t;
         canvas.IsOpaque = !Transparent;
         return canvas;
+    }
+
+    /// <summary>Sub-frames per frame for motion blur (preview can use fewer than export).</summary>
+    public int MotionBlurQuality { get; set; } = 10;
+    /// <summary>Shutter angle in degrees (180 = half the frame, the film look).</summary>
+    public double ShutterAngle { get; set; } = 180;
+
+    private void Draw(BgraFrame canvas, RenderSnapshot snap, IReadOnlyList<Layer> layers, long t)
+    {
+        var seq = snap.Sequence;
+        double k = canvas.Width / (double)seq.Width;
+        var ctx = new CompositeContext(seq.Width, seq.Height, Flicks.ToSeconds(t), Transparent);
+        _compositor.Composite(canvas, layers, l => FrameFor(l, canvas.Width, canvas.Height, k, snap), seq.BackgroundArgb(), ctx);
+    }
+
+    /// <summary>
+    /// When a layer with motion blur moves during the shutter, returns the layer lists for each sub-frame.
+    /// Only motion-blurred layers move between sub-frames; everything else (and every video's source frame) stays
+    /// at the frame's own time, so footage isn't re-decoded and unblurred layers stay sharp.
+    /// </summary>
+    private List<(long T, List<Layer> Layers)>? MotionBlurSamples(RenderSnapshot snap, List<Layer> center, long t)
+    {
+        if (!center.Any(l => l.Clip?.MotionBlur == true) || MotionBlurQuality < 2) return null;
+        var seq = snap.Sequence;
+        long shutter = (long)(seq.Rate.FrameDuration * Math.Clamp(ShutterAngle, 1, 720) / 360);
+        var byClip = center.Where(l => l.Clip != null).GroupBy(l => l.Clip!.Id).ToDictionary(g => g.Key, g => g.First());
+        var res = new List<(long, List<Layer>)>();
+        bool moved = false;
+        for (int i = 0; i < MotionBlurQuality; i++)
+        {
+            long ts = t - shutter / 2 + shutter * (2 * i + 1) / (2L * MotionBlurQuality);
+            var sub = FrameEvaluator.Evaluate(seq, snap.FindMedia, Math.Max(0, ts));
+            var list = new List<Layer>(sub.Count);
+            foreach (var l in sub)
+            {
+                if (l.Clip == null || !byClip.TryGetValue(l.Clip.Id, out var c0)) continue; // only what is on screen at the frame itself
+                if (l.Clip.MotionBlur)
+                {
+                    var keep = l with { SourceTime = c0.SourceTime, LocalTime = c0.LocalTime };
+                    if (!moved && (keep.Transform != c0.Transform || keep.Projection != c0.Projection || Math.Abs(keep.Opacity - c0.Opacity) > 1e-6)) moved = true;
+                    list.Add(keep);
+                }
+                else list.Add(c0);
+            }
+            // Layers without a clip (none today) and layers that vanished keep their centre version.
+            foreach (var c0 in center) if (c0.Clip == null || !list.Any(x => x.Clip?.Id == c0.Clip.Id)) list.Insert(Math.Min(list.Count, center.IndexOf(c0)), c0);
+            res.Add((ts, list));
+        }
+        return moved ? res : null;
+    }
+
+    /// <summary>Averages the sub-frames (premultiplied, so transparent edges blend correctly).</summary>
+    private void Blend(BgraFrame canvas, RenderSnapshot snap, List<(long T, List<Layer> Layers)> samples)
+    {
+        int n = canvas.Data.Length;
+        var acc = new int[n];
+        var tmp = new BgraFrame(canvas.Width, canvas.Height);
+        foreach (var (ts, layers) in samples)
+        {
+            Draw(tmp, snap, layers, ts);
+            var d = tmp.Data;
+            Parallel.For(0, canvas.Height, y =>
+            {
+                for (int i = y * canvas.Stride, e = i + canvas.Stride; i < e; i += 4)
+                {
+                    int a = d[i + 3];
+                    acc[i] += d[i] * a; acc[i + 1] += d[i + 1] * a; acc[i + 2] += d[i + 2] * a; acc[i + 3] += a;
+                }
+            });
+        }
+        int count = samples.Count;
+        var o = canvas.Data;
+        Parallel.For(0, canvas.Height, y =>
+        {
+            for (int i = y * canvas.Stride, e = i + canvas.Stride; i < e; i += 4)
+            {
+                int asum = acc[i + 3];
+                if (asum == 0) { o[i] = o[i + 1] = o[i + 2] = o[i + 3] = 0; continue; }
+                o[i] = (byte)Math.Min(255, (acc[i] + asum / 2) / asum);
+                o[i + 1] = (byte)Math.Min(255, (acc[i + 1] + asum / 2) / asum);
+                o[i + 2] = (byte)Math.Min(255, (acc[i + 2] + asum / 2) / asum);
+                o[i + 3] = (byte)Math.Min(255, (asum + count / 2) / count);
+            }
+        });
     }
 
     [ThreadStatic] private static int _nesting;

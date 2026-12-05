@@ -441,6 +441,36 @@ public static class MediaAnalyzer
             "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-c:a", "copy", output,
         }, ct);
 
+    /// <summary>
+    /// Steadies shaky footage (new file). Uses FFmpeg's two-pass vid.stab when this FFmpeg has it
+    /// (smooth camera path, crops the wobbling edges), otherwise its one-pass deshake filter.
+    /// </summary>
+    public static async Task<(int Exit, string Err)> StabilizeAsync(string input, string output, int smoothing, CancellationToken ct)
+    {
+        var (_, filters, _) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[] { "-hide_banner", "-filters" }, ct);
+        var enc = new[] { "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "copy", output };
+        if (filters.Contains("vidstabdetect"))
+        {
+            var trf = Path.Combine(Path.GetTempPath(), $"flowcut-stab-{Guid.NewGuid():N}.trf");
+            try
+            {
+                // Paths inside filter options need escaped colons and forward slashes.
+                string f = trf.Replace('\\', '/').Replace(":", "\\:");
+                var (e1, _, err1) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[] { "-hide_banner", "-y", "-i", input, "-vf", $"vidstabdetect=shakiness=6:accuracy=12:result='{f}'", "-f", "null", "-" }, ct);
+                if (e1 != 0) return (e1, err1);
+                var args = new List<string> { "-hide_banner", "-y", "-i", input, "-vf", $"vidstabtransform=input='{f}':smoothing={Math.Clamp(smoothing, 1, 100)}:zoom=0:optzoom=1,unsharp=5:5:0.4" };
+                args.AddRange(enc);
+                var (e2, _, err2) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, args, ct);
+                return (e2, err2);
+            }
+            finally { try { File.Delete(trf); } catch (IOException) { } }
+        }
+        var a = new List<string> { "-hide_banner", "-y", "-i", input, "-vf", "deshake=rx=64:ry=64:edge=mirror" };
+        a.AddRange(enc);
+        var (e, _, err) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, a, ct);
+        return (e, err);
+    }
+
     /// <summary>High-quality upscale (Lanczos + light sharpening) to the given height (new file).</summary>
     public static Task<(int Exit, string Out, string Err)> UpscaleAsync(string input, string output, int height, CancellationToken ct) =>
         ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]

@@ -297,6 +297,7 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(matte, "Show this clip only through the layer on the track directly above (that layer is hidden).");
             matte.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Track matte", c => c.Matte = Ui.Selected<MatteMode>(matte)));
             p.Children.Add(Ui.Row("Track matte", matte));
+            p.Children.Add(Ui.Row("Motion blur", Switch(clip.MotionBlur, on => _session.UpdateClip(id, "Motion blur", c => c.MotionBlur = on))));
 
             if (!clip.IsGenerated) BuildSpeedSection(p, clip);
             BuildEffectsSection(p, clip);
