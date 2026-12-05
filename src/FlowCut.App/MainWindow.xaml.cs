@@ -66,6 +66,8 @@ public sealed partial class MainWindow : Window
         Timeline.Attach(_session, _library);
         Graph.Attach(_session);
         Overlay.Attach(_session);
+        Timeline.RamRanges = () => _player.RamRanges;
+        _player.RamChanged += () => DispatcherQueue.TryEnqueue(Timeline.Invalidate);
         Overlay.EmptyClick += () => _player.TogglePlay();
         Timeline.Snapping = _settings.Snapping;
         Timeline.FilesDropped += async (paths, t, track) => await ImportAndPlaceAsync(paths, t, track);
@@ -476,6 +478,7 @@ public sealed partial class MainWindow : Window
             case "AddTransition": AddTransition_Click(this, new RoutedEventArgs()); break;
             case "CloseGap": _session.CloseGapAtPlayhead(); break;
             case "AddMarker": _session.AddMarker(); break;
+            case "RamPreview": _ = RamPreviewAsync(); break;
             case "NextMarker": _session.JumpToMarker(1); break;
             case "PrevMarker": _session.JumpToMarker(-1); break;
         }
@@ -531,6 +534,26 @@ public sealed partial class MainWindow : Window
 
     private void ProMode_Click(object sender, RoutedEventArgs e) => SetProMode(ProModeItem.IsChecked);
     private void CloseComp_Click(object sender, RoutedEventArgs e) => _session.CloseComp();
+    private void RamPreview_Click(object sender, RoutedEventArgs e) => _ = RamPreviewAsync();
+
+    private CancellationTokenSource? _ramCts;
+
+    /// <summary>Renders from the playhead into memory (press again to stop), then plays from where it started.</summary>
+    private async Task RamPreviewAsync()
+    {
+        if (_ramCts != null) { _ramCts.Cancel(); return; }
+        _player.Pause();
+        long from = _session.Playhead >= _session.Sequence.Duration - _session.Sequence.Rate.FrameDuration ? 0 : _session.Playhead;
+        _ramCts = new CancellationTokenSource();
+        try
+        {
+            var progress = new Progress<double>(f => RamText.Text = $"{f:P0}");
+            long end = await _player.BuildRamPreviewAsync(from, _session.Sequence.Duration, progress, _ramCts.Token);
+            if (!_ramCts.IsCancellationRequested && end > from) { _session.SetPlayhead(from); _player.Play(); }
+        }
+        catch (Exception ex) { AppLog.Write("RAM preview: " + ex.Message); }
+        finally { _ramCts?.Dispose(); _ramCts = null; RamText.Text = "RAM"; }
+    }
     private void GpuPreview_Click(object sender, RoutedEventArgs e)
     {
         _settings.GpuPreview = GpuPreviewItem.IsChecked;

@@ -207,6 +207,9 @@ public sealed partial class TimelineView : UserControl
 
     public void Invalidate() => _canvas.Invalidate();
 
+    /// <summary>Parts of the timeline cached for RAM preview (drawn as a green bar under the ruler).</summary>
+    public Func<IReadOnlyList<(long Start, long End)>>? RamRanges { get; set; }
+
     // ------------------------------------------------------------------ geometry
 
     private static double ZoomToSlider(double pps) => Math.Log(pps / 2) / Math.Log(400.0 / 2) * 100; // 2..800 px/s, logarithmic
@@ -357,6 +360,14 @@ public sealed partial class TimelineView : UserControl
         DrawRuler(ds, W, small, subtle);
         ds.FillRectangle(0, 0, HeaderW, RulerH, headBg);
         ds.DrawText(Timecode.Format(_s.Playhead, seq.Rate), 10, 6, text, new CanvasTextFormat { FontSize = 12, FontFamily = "Cascadia Mono, Consolas" });
+
+        // ---- RAM preview cache bar
+        if (RamRanges?.Invoke() is { Count: > 0 } ram)
+            foreach (var (a, b) in ram)
+            {
+                float xa = Math.Max(HeaderW, XOf(a)), xb = Math.Min(W, XOf(b));
+                if (xb > xa) ds.FillRectangle(xa, RulerH - 3, xb - xa, 3, C(0xFF3DDC84));
+            }
 
         // ---- markers
         foreach (var mk in seq.Markers)

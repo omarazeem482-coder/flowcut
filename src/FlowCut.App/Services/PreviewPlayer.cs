@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using FlowCut.Core.Editing;
+using FlowCut.Core.Model;
 using FlowCut.Core.Rendering;
 using FlowCut.Core.Time;
 using FlowCut.Media;
@@ -19,6 +20,7 @@ public sealed class PreviewPlayer : IDisposable
     private readonly DispatcherQueue _ui;
     private readonly FfmpegFrameReader _reader = new();
     private readonly FrameRenderer _renderer;
+    private readonly ITextRasterizer? _text;
     private readonly AudioOutput _audio = new();
     private readonly Thread _thread;
     private readonly AutoResetEvent _wake = new(false);
@@ -39,6 +41,7 @@ public sealed class PreviewPlayer : IDisposable
     {
         _session = session;
         _ui = ui;
+        _text = text;
         _renderer = new FrameRenderer(_reader, Gpu, text);
         _snap = session.Snapshot();
         session.Changed += OnSessionChanged;
@@ -69,8 +72,90 @@ public sealed class PreviewPlayer : IDisposable
         }
     }
 
+    // ------------------------------------------------------------------ RAM preview
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, BgraFrame> _ram = new();
+    private RenderSnapshot? _ramSnap;
+    private (int W, int H) _ramSize;
+    private CancellationTokenSource? _ramCts;
+
+    /// <summary>Raised (on any thread) when RAM-cached frames are added or dropped.</summary>
+    public event Action? RamChanged;
+
+    /// <summary>Timeline ranges that will play from memory (for the green bar).</summary>
+    public IReadOnlyList<(long Start, long End)> RamRanges
+    {
+        get
+        {
+            var rate = _snap.Sequence.Rate;
+            var res = new List<(long, long)>();
+            if (_ramSnap != _snap) return res;
+            foreach (var f in _ram.Keys.OrderBy(x => x))
+            {
+                long a = rate.FrameToTime(f), b = rate.FrameToTime(f + 1);
+                if (res.Count > 0 && res[^1].Item2 >= a) res[^1] = (res[^1].Item1, b); else res.Add((a, b));
+            }
+            return res;
+        }
+    }
+
+    private (int W, int H) PreviewSize(Sequence seq)
+    {
+        double scale = PowerWatcher.SavingEnergy ? Math.Min(Scale, 0.25) : Scale;
+        return (Math.Max(2, (int)Math.Round(seq.Width * scale / 2) * 2), Math.Max(2, (int)Math.Round(seq.Height * scale / 2) * 2));
+    }
+
+    private void ClearRam()
+    {
+        _ramCts?.Cancel();
+        if (_ram.IsEmpty) return;
+        _ram.Clear();
+        _ramSnap = null;
+        RamChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Renders frames from <paramref name="from"/> into memory (up to about 2 GB, or <paramref name="to"/>) so heavy
+    /// effects then play back in real time. Any edit clears the cache. Returns the end of what was rendered.
+    /// </summary>
+    public async Task<long> BuildRamPreviewAsync(long from, long to, IProgress<double>? progress, CancellationToken ct)
+    {
+        _ramCts?.Cancel();
+        var cts = _ramCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var snap = _snap;
+        var seq = snap.Sequence;
+        var size = PreviewSize(seq);
+        if (_ramSnap != snap || _ramSize != size) { _ram.Clear(); _ramSnap = snap; _ramSize = size; }
+        var rate = seq.Rate;
+        long f0 = rate.TimeToFrame(Math.Max(0, from));
+        long budget = Math.Max(30, 2_000_000_000L / (size.W * (long)size.H * 4));
+        long f1 = Math.Min(rate.TimeToFrame(Math.Min(to, seq.Duration)), f0 + budget);
+        return await Task.Run(() =>
+        {
+            using var reader = new FfmpegFrameReader();
+            using var gpu = new GpuCompositor { Enabled = Gpu.Enabled };
+            var renderer = new FrameRenderer(reader, gpu, _text);
+            long last = f0;
+            for (long f = f0; f < f1; f++)
+            {
+                if (cts.IsCancellationRequested || _snap != snap) break;
+                if (!_ram.ContainsKey(f))
+                {
+                    var frame = renderer.Render(snap, rate.FrameToTime(f), size.W, size.H);
+                    _ram[f] = frame;
+                }
+                last = f + 1;
+                if (f % 4 == 0) { progress?.Report((f - f0 + 1) / (double)Math.Max(1, f1 - f0)); RamChanged?.Invoke(); }
+                if (f % 30 == 0) reader.Trim(FrameRenderer.ActiveStreams(snap, rate.FrameToTime(f), Flicks.PerSecond * 3));
+            }
+            RamChanged?.Invoke();
+            return rate.FrameToTime(last);
+        }, CancellationToken.None);
+    }
+
     public void RefreshSnapshot()
     {
+        ClearRam();
         _snap = _session.Snapshot();
         _audio.UpdateSnapshot(_snap);
         RequestFrame();
@@ -179,9 +264,14 @@ public sealed class PreviewPlayer : IDisposable
     private void RenderAndPost(RenderSnapshot snap, long t)
     {
         var seq = snap.Sequence;
-        double scale = PowerWatcher.SavingEnergy ? Math.Min(Scale, 0.25) : Scale;
-        int w = Math.Max(2, (int)Math.Round(seq.Width * scale / 2) * 2);
-        int h = Math.Max(2, (int)Math.Round(seq.Height * scale / 2) * 2);
+        var (w, h) = PreviewSize(seq);
+        // RAM preview: a cached frame is posted as is (it's never written to again).
+        if (_ramSnap == snap && _ramSize == (w, h) && _ram.TryGetValue(seq.Rate.TimeToFrame(t), out var cached))
+        {
+            LastRenderMs = 0;
+            _ui.TryEnqueue(() => FrameReady?.Invoke(cached, () => { }));
+            return;
+        }
         int i = _next;
         _next ^= 1;
         if (!_bufferFree[i].Wait(200)) return; // UI hasn't copied the previous frame from this buffer yet
