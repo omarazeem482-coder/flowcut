@@ -72,7 +72,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         }
     }
 
-    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null || l.MatteLayer != null || l.Shadow != null
+    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null || l.MatteLayer != null || l.Shadow != null || l.Wipe != null
         || (l.Projection != null && l.Kind == LayerKind.Solid)
         || (l.Kind == LayerKind.Solid && (l.Masks.Count > 0 || l.Effects.Count > 0)); // solids are 4×4 swatches: masks need full-size sampling
 

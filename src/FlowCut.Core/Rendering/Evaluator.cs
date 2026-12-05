@@ -77,6 +77,8 @@ public sealed record Layer
     public IReadOnlyList<ResolvedEffect> Effects { get; init; } = Array.Empty<ResolvedEffect>();
     public IReadOnlyList<Mask> Masks { get; init; } = Array.Empty<Mask>();
     public int TrackIndex { get; init; }
+    /// <summary>Shape-wipe transition: which pixels of this layer are already revealed.</summary>
+    public WipePattern? Wipe { get; init; }
     /// <summary>Drop shadow drawn under the layer (distance, angle, softness, opacity).</summary>
     public ResolvedEffect? Shadow { get; init; }
     /// <summary>3D layers: content units → canvas pixels through the camera (null for 2D layers).</summary>
@@ -536,6 +538,44 @@ public static class FrameEvaluator
                 if (B(s: 1.3 - 0.3 * p, r: -s * 120 * (1 - Animation.Ease(EasingKind.EaseOut, p))) is { } sb) layers.Add(With(sb, Math.Clamp(p * 2 - 0.3, 0, 1), blur));
                 break;
             }
+            case >= TransitionType.DiamondWipe and <= TransitionType.LinesWipe:
+                Add(A());
+                if (B() is { } wl) layers.Add(wl with { Wipe = new WipePattern(tr.Type, Animation.Ease(EasingKind.EaseInOut, raw), dx >= 0 && dy >= 0 ? 1 : -1) });
+                break;
+            case TransitionType.Pixelate:
+            {
+                // Blocks grow, the shots swap at the middle, blocks shrink again.
+                double size = 2 + 90 * bump * bump;
+                Add(With((p < 0.5 ? A() : B())!, 1, new[] { Fx(EffectType.Mosaic, ("size", size)) }));
+                break;
+            }
+            case TransitionType.Blink:
+            {
+                // Eyelids: black closes from top and bottom, then opens on the next shot.
+                Add(p < 0.5 ? A() : B());
+                double lid = Animation.Ease(EasingKind.EaseInOut, bump);
+                layers.Add(Solid(0xFF000000u, 1) with { Reveal = new NRect(0, 0, 1, lid / 2) });
+                layers.Add(Solid(0xFF000000u, 1) with { Reveal = new NRect(0, 1 - lid / 2, 1, lid / 2) });
+                break;
+            }
+            case TransitionType.Stretch:
+            {
+                double e = Animation.Ease(EasingKind.EaseIn, Math.Min(1, p * 2)), f2 = Animation.Ease(EasingKind.EaseOut, Math.Max(0, p * 2 - 1));
+                if (p < 0.5) { if (A(-dx * e * 0.3, 0, 1, 0, 1 + 3 * e) is { } sa) layers.Add(With(sa, 1 - e * 0.5)); }
+                else if (B(dx * (1 - f2) * 0.3, 0, 1, 0, 1 + 3 * (1 - f2)) is { } sb) layers.Add(With(sb, 0.5 + f2 * 0.5));
+                break;
+            }
+            case TransitionType.BounceIn:
+                Add(A(s: 1 - 0.1 * p));
+                Add(B(0, -(1 - Animation.Ease(EasingKind.Bounce, p)) * (dy != 0 ? dy : 1)));
+                break;
+            case TransitionType.RotateZoom:
+            {
+                double s2 = dx >= 0 ? 1 : -1;
+                if (p < 0.5) Add(A(s: 1 + p * 1.2, r: s2 * 90 * Animation.Ease(EasingKind.EaseIn, p * 2)));
+                else Add(B(s: 1.6 - 0.6 * Animation.Ease(EasingKind.EaseOut, p * 2 - 1), r: -s2 * 90 * (1 - Animation.Ease(EasingKind.EaseOut, p * 2 - 1))));
+                break;
+            }
             case TransitionType.ZoomPunch:
             {
                 // Fast punch into the outgoing shot, then the next one lands with a little overshoot.
@@ -558,6 +598,80 @@ public static class FrameEvaluator
         var cam = CameraState.For(new Sequence { Width = seq.Width, Height = seq.Height }, 0); // default camera: Z = 0 looks exactly 2D
         if (cam.Project(seq, world, l.ContentW, l.ContentH, l.ContentW / 2, l.ContentH / 2) is not (Homography h, double d)) return null;
         return l with { Projection = h, Depth = d };
+    }
+}
+
+/// <summary>A shape wipe: each pixel has a "reveal time" from its pattern; pixels whose time has passed show the new shot.</summary>
+public sealed record WipePattern(TransitionType Shape, double Progress, int Direction)
+{
+    private const double Feather = 0.035;
+
+    /// <summary>Coverage (0..1) of the incoming shot at a pixel, given its position as fractions of the frame.</summary>
+    public double Coverage(double u, double v, double aspect)
+    {
+        double f = Field(u, v, aspect);
+        double edge = Progress * (1 + 2 * Feather) - Feather;
+        return Math.Clamp((edge - f) / Feather + 0.5, 0, 1);
+    }
+
+    /// <summary>When (0..1) the pixel at (u, v) is revealed.</summary>
+    public double Field(double u, double v, double aspect)
+    {
+        if (Direction < 0) u = 1 - u;
+        double dx = (u - 0.5) * aspect, dy = v - 0.5, r = Math.Sqrt(dx * dx + dy * dy), rmax = Math.Sqrt(aspect * aspect + 1) / 2;
+        double th = Math.Atan2(dx, -dy); // clockwise from 12 o'clock
+        double Frac(double x) => x - Math.Floor(x);
+        double Poly(int n)
+        {
+            double best = 0;
+            for (int k = 0; k < n; k++) { double a = k * 2 * Math.PI / n; best = Math.Max(best, dx * Math.Sin(a) - dy * Math.Cos(a)); }
+            return best;
+        }
+        double h = Noise.Hash2((int)(u * 24), (int)(v * 24 / aspect), 77);
+        double res = Shape switch
+        {
+            TransitionType.DiamondWipe => (Math.Abs(dx) + Math.Abs(dy)) / (aspect / 2 + 0.5),
+            TransitionType.StarWipe => r / (0.62 + 0.38 * Math.Cos(5 * th)) / (rmax * 1.6),
+            TransitionType.HeartWipe => HeartField(dx * 1.1, dy * 1.1) / (rmax * 2.6),
+            TransitionType.CrossWipe => Math.Min(Math.Abs(dx), Math.Abs(dy)) * 2 / Math.Min(aspect, 1),
+            TransitionType.ClockWipe => (th / (2 * Math.PI) + 1) % 1,
+            TransitionType.BarnDoors => Math.Abs(u - 0.5) * 2,
+            TransitionType.BarnDoorsVertical => Math.Abs(v - 0.5) * 2,
+            TransitionType.SplitDiagonal => Math.Abs((u - 0.5) + (v - 0.5)),
+            TransitionType.BlindsHorizontal => Frac(v * 8),
+            TransitionType.BlindsVertical => Frac(u * 10),
+            TransitionType.CheckerWipe => ((((int)(u * 8) + (int)(v * 8 / aspect * 1.0)) & 1) * 0.5) + Frac(u * 8) * 0.5,
+            TransitionType.DotsWipe => Math.Sqrt(Math.Pow(Frac(u * 12) - 0.5, 2) + Math.Pow(Frac(v * 12 / aspect) - 0.5, 2)) * 1.414 * 0.75 + u * 0.25,
+            TransitionType.ZigZagWipe => u * 0.85 + Math.Abs(Frac(v * 7) - 0.5) * 0.3,
+            TransitionType.SpiralWipe => Frac(th / (2 * Math.PI) + 1 - r / rmax * 1.5) * 0.35 + r / rmax * 0.65,
+            TransitionType.PixelDissolve => (h + 1) / 2,
+            TransitionType.BoxIn => 1 - Math.Max(Math.Abs(u - 0.5), Math.Abs(v - 0.5)) * 2,
+            TransitionType.BoxOut => Math.Max(Math.Abs(u - 0.5), Math.Abs(v - 0.5)) * 2,
+            TransitionType.WaveWipe => u * 0.85 + (Math.Sin(v * Math.PI * 6) + 1) * 0.075,
+            TransitionType.DiagonalWipe => (u + v) / 2,
+            TransitionType.TriangleWipe => Poly(3) / rmax,
+            TransitionType.HexagonWipe => Poly(6) / (rmax * 1.16),
+            TransitionType.RaysWipe => Frac((th / (2 * Math.PI) + 1) * 12) * 0.7 + r / rmax * 0.3,
+            TransitionType.SquaresWipe => Math.Max(Math.Abs(Frac(u * 10) - 0.5), Math.Abs(Frac(v * 10 / aspect) - 0.5)) * 2 * 0.7 + v * 0.3,
+            TransitionType.LinesWipe => u * 0.6 + (Noise.Hash2(0, (int)(v * 30), 5) + 1) / 2 * 0.4,
+            _ => u,
+        };
+        return Math.Clamp(res, 0, 1);
+    }
+
+    /// <summary>Distance-like field that grows from a heart shape at the centre.</summary>
+    private static double HeartField(double x, double y)
+    {
+        // Scale the heart curve x² + (y − ∛x²)² = 1 (y up) until it reaches the point.
+        y = -y + 0.08;
+        double lo = 0.0, hi = 4;
+        for (int i = 0; i < 24; i++)
+        {
+            double s = (lo + hi) / 2, X = x / s, Y = y / s;
+            double k = X * X + Math.Pow(Y - Math.Cbrt(X * X), 2) - 0.25;
+            if (k <= 0) hi = s; else lo = s;
+        }
+        return hi;
     }
 }
 

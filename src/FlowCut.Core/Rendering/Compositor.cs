@@ -248,7 +248,7 @@ public sealed class CpuCompositor : ICompositor
 
         float op = (float)l.Opacity;
         var mode = l.Blend;
-        bool plain = l.Masks.Count == 0 && l.RevealCircle == null && l.Dissolve == null;
+        bool plain = l.Masks.Count == 0 && l.RevealCircle == null && l.Dissolve == null && l.Wipe == null;
 
         // Fast path: an opaque, unscaled, axis-aligned layer is a straight copy.
         if (plain && s.IsOpaque && op >= 0.9995f && mode == BlendMode.Normal && !ctx.Transparent
@@ -303,6 +303,7 @@ public sealed class CpuCompositor : ICompositor
                     double n = (Noise.Smooth(x / 47.0 + Noise.Smooth(y / 53.0, 7) * 3, 3) + 1) / 2 * 0.7 + (Noise.Hash2(x / 3, y / 3, 5) + 1) / 2 * 0.3;
                     cov *= (float)Math.Clamp((dissolve * 1.2 - n) / 0.08 + 0.5, 0, 1);
                 }
+                if (l.Wipe is { } wipe) cov *= (float)wipe.Coverage((x + 0.5) / W, (y + 0.5) / H, W / (double)H);
                 float alpha = op * a * cov;
                 if (alpha <= 0.0005f) continue;
                 Put(dst, x * 4, b, g, r, alpha, mode);

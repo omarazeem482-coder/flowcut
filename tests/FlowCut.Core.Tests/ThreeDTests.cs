@@ -374,3 +374,20 @@ public class StarShapeTests
         Assert.True((poly.GetPixel(80, 50) & 0xFF) > ((poly.GetPixel(80, 50) >> 16) & 0xFF));  // blue on the right
     }
 }
+
+public class WipePatternTests
+{
+    [Fact]
+    public void EveryShapeWipe_IsPartwayAtItsMidpoint()
+    {
+        for (var t = TransitionType.DiamondWipe; t <= TransitionType.LinesWipe; t++)
+        {
+            var w = new WipePattern(t, 0.5, 1);
+            int shown = 0, n = 0;
+            for (int y = 0; y < 36; y++) for (int x = 0; x < 64; x++) { n++; if (w.Coverage((x + 0.5) / 64, (y + 0.5) / 36, 16 / 9.0) > 0.5) shown++; }
+            if (shown / (double)n is < 0.08 or > 0.92) throw new Exception($"{t}: {shown / (double)n:P0} shown at the midpoint");
+            Assert.Equal(0, new WipePattern(t, 0, 1).Coverage(0.5, 0.5, 1.78), 3);
+            Assert.Equal(1, new WipePattern(t, 1, 1).Coverage(0.3, 0.7, 1.78), 3);
+        }
+    }
+}

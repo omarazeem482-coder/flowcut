@@ -13,6 +13,12 @@ public enum TransitionType
     ZoomIn, ZoomOut, Spin, WhipPan, Shake, Glitch, RgbSplit, LightLeak, FilmBurn, Ink, Flip, BlurDissolve, IrisRound,
     // Phase 5
     Cube, Door, CardSwap, Squeeze, Flash, Morph, SpinBlur, ZoomPunch,
+    // Shape wipes (CapCut "Wipe" / "MG" style)
+    DiamondWipe, StarWipe, HeartWipe, CrossWipe, ClockWipe, BarnDoors, BarnDoorsVertical, SplitDiagonal,
+    BlindsHorizontal, BlindsVertical, CheckerWipe, DotsWipe, ZigZagWipe, SpiralWipe, PixelDissolve, BoxIn, BoxOut,
+    WaveWipe, DiagonalWipe, TriangleWipe, HexagonWipe, RaysWipe, SquaresWipe, LinesWipe,
+    // More camera / basic moves
+    Pixelate, Blink, Stretch, BounceIn, RotateZoom,
 }
 public enum TransitionDirection { Left, Right, Up, Down }
 /// <summary>Curve used from a keyframe (or across a transition) to the next.</summary>
