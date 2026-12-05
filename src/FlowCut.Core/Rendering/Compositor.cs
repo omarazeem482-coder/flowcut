@@ -94,6 +94,7 @@ public sealed class CpuCompositor : ICompositor
             // How many source pixels make up one canvas (sequence) pixel: effect sizes are given in canvas pixels.
             double srcPerSeqPx = src.Width / (lay.ContentW * Math.Max(1e-6, lay.Transform.ScaleFactor));
             if (lay.Effects.Count > 0) src = EffectEngine.Apply(src.Copy(), lay.Effects, srcPerSeqPx, lay, ctx);
+            if (lay.Shadow != null) DrawShadow(target, src, lay, k, ctx, srcPerSeqPx);
             DrawFrame(target, src, lay, k, ctx, srcPerSeqPx);
         }
     }
@@ -129,6 +130,41 @@ public sealed class CpuCompositor : ICompositor
         };
         DrawFrame(target, fill, full, k, ctx, fill.Width / (double)ctx.SeqWidth);
     }
+
+    /// <summary>The layer's silhouette, blurred and offset, under the layer.</summary>
+    private static void DrawShadow(BgraFrame target, BgraFrame src, Layer lay, double k, CompositeContext ctx, double srcPerSeqPx)
+    {
+        var sh = lay.Shadow!;
+        double a = sh["angle"] * Math.PI / 180, dist = sh["distance"];
+        // Direction like After Effects: 0° = up, 90° = right, 135° = down-right.
+        double dx = Math.Sin(a) * dist, dy = -Math.Cos(a) * dist;
+        // Pad the silhouette so the blur isn't cut off at the layer edge.
+        int pad = (int)Math.Ceiling(sh["softness"] * srcPerSeqPx * 2.5) + 1;
+        var sil = new BgraFrame(src.Width + 2 * pad, src.Height + 2 * pad);
+        float op = (float)Math.Clamp(sh["opacity"], 0, 1);
+        for (int y = 0; y < src.Height; y++)
+        {
+            int si = y * src.Stride, di = (y + pad) * sil.Stride + pad * 4;
+            for (int x = 0; x < src.Width; x++, si += 4, di += 4) sil.Data[di + 3] = (byte)(src.Data[si + 3] * op);
+        }
+        if (sh["softness"] > 0) EffectEngine.GaussianBlur(sil, sh["softness"] * srcPerSeqPx);
+        double ux = lay.ContentW / src.Width, uy = lay.ContentH / src.Height;
+        var shadowLayer = lay with
+        {
+            Shadow = null, Effects = Array.Empty<ResolvedEffect>(), Masks = Array.Empty<Mask>(), Kind = LayerKind.Media,
+            ContentW = sil.Width * ux, ContentH = sil.Height * uy,
+            Transform = Affine.Translate(dx, dy).Then(lay.Transform).Then(Affine.Translate(-pad * ux, -pad * uy)),
+            Projection = lay.Projection is Homography p
+                ? Shift(new Homography(p.M00 + dx * p.M20, p.M01 + dx * p.M21, p.M02 + dx * p.M22, p.M10 + dy * p.M20, p.M11 + dy * p.M21, p.M12 + dy * p.M22, p.M20, p.M21, p.M22), -pad * ux, -pad * uy)
+                : null,
+            Blend = BlendMode.Normal,
+        };
+        DrawFrame(target, sil, shadowLayer, k, ctx, srcPerSeqPx);
+    }
+
+    /// <summary>Homography applied after moving the input by (tx, ty).</summary>
+    private static Homography Shift(Homography h, double tx, double ty) =>
+        new(h.M00, h.M01, h.M00 * tx + h.M01 * ty + h.M02, h.M10, h.M11, h.M10 * tx + h.M11 * ty + h.M12, h.M20, h.M21, h.M20 * tx + h.M21 * ty + h.M22);
 
     /// <summary>Layers without a layout (legacy/simple) are contain-fitted, then offset/scaled as fractions of the canvas.</summary>
     public static Layer ResolveLayout(Layer l, BgraFrame src, CompositeContext ctx)
@@ -192,6 +228,7 @@ public sealed class CpuCompositor : ICompositor
     /// <summary>Draws <paramref name="s"/> through the layer's transform, masks and reveals.</summary>
     private static void DrawFrame(BgraFrame t, BgraFrame s, Layer l, double k, CompositeContext ctx, double srcPerSeqPx)
     {
+        if (l.Projection is Homography proj) { DrawProjected(t, s, l, proj, k, srcPerSeqPx); return; }
         int W = t.Width, H = t.Height;
         // Source pixel → target pixel
         var M = Affine.ScaleBy(k, k).Then(l.Transform).Then(Affine.ScaleBy(l.ContentW / s.Width, l.ContentH / s.Height));
@@ -266,6 +303,54 @@ public sealed class CpuCompositor : ICompositor
                     double n = (Noise.Smooth(x / 47.0 + Noise.Smooth(y / 53.0, 7) * 3, 3) + 1) / 2 * 0.7 + (Noise.Hash2(x / 3, y / 3, 5) + 1) / 2 * 0.3;
                     cov *= (float)Math.Clamp((dissolve * 1.2 - n) / 0.08 + 0.5, 0, 1);
                 }
+                float alpha = op * a * cov;
+                if (alpha <= 0.0005f) continue;
+                Put(dst, x * 4, b, g, r, alpha, mode);
+            }
+        });
+    }
+
+    /// <summary>3D layers: perspective (homography) sampling with masks, reveals and opacity.</summary>
+    private static void DrawProjected(BgraFrame t, BgraFrame s, Layer l, Homography proj, double k, double srcPerSeqPx)
+    {
+        var hp = proj.Scaled(k, l.ContentW / s.Width, l.ContentH / s.Height);
+        var inv = hp.Invert();
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var (cx, cy) in new[] { (0.0, 0.0), (s.Width, 0.0), (0.0, s.Height), ((double)s.Width, (double)s.Height) })
+        {
+            var (px, py) = hp.Apply(cx, cy);
+            minX = Math.Min(minX, px); maxX = Math.Max(maxX, px); minY = Math.Min(minY, py); maxY = Math.Max(maxY, py);
+        }
+        var (rx0, ry0, rx1, ry1) = RevealPixels(t, l.Reveal);
+        int x0 = Math.Max(Math.Max(0, rx0), (int)Math.Floor(Math.Max(-1e6, minX))), y0 = Math.Max(Math.Max(0, ry0), (int)Math.Floor(Math.Max(-1e6, minY)));
+        int x1 = Math.Min(Math.Min(t.Width, rx1), (int)Math.Ceiling(Math.Min(1e6, maxX))), y1 = Math.Min(Math.Min(t.Height, ry1), (int)Math.Ceiling(Math.Min(1e6, maxY)));
+        if (x0 >= x1 || y0 >= y1) return;
+        float op = (float)l.Opacity;
+        var mode = l.Blend;
+        var masks = l.Masks;
+        var maps = PathMaps(masks, s.Width, s.Height, srcPerSeqPx);
+        bool solid = l.Kind == LayerKind.Solid;
+        float sb0 = s.Data[0], sg0 = s.Data[1], sr0 = s.Data[2], sa0 = s.Data[3] / 255f;
+        Parallel.For(y0, y1, y =>
+        {
+            var dst = t.Data.AsSpan(y * t.Stride, t.Stride);
+            for (int x = x0; x < x1; x++)
+            {
+                var (sx, sy) = inv.Apply(x + 0.5, y + 0.5);
+                sx -= 0.5; sy -= 0.5;
+                if (sx < -1 || sy < -1 || sx > s.Width || sy > s.Height) continue;
+                float b, g, r, a;
+                if (solid)
+                {
+                    // Edge anti-aliasing from the local scale (target pixels per source pixel) at this point.
+                    var (ax2, ay2) = hp.Apply(sx + 1.5, sy + 0.5); var (bx2, by2) = hp.Apply(sx + 0.5, sy + 0.5);
+                    double ps = Math.Max(1e-6, Math.Sqrt((ax2 - bx2) * (ax2 - bx2) + (ay2 - by2) * (ay2 - by2)));
+                    double ex = Math.Min(sx + 0.5, s.Width - (sx + 0.5)) * ps + 0.5, ey = Math.Min(sy + 0.5, s.Height - (sy + 0.5)) * ps + 0.5;
+                    b = sb0; g = sg0; r = sr0; a = sa0 * (float)(Math.Clamp(ex, 0, 1) * Math.Clamp(ey, 0, 1));
+                }
+                else Sample(s, sx, sy, out b, out g, out r, out a);
+                if (a <= 0.0005f) continue;
+                float cov = masks.Count > 0 ? MaskCoverage(masks, (sx + 0.5) / s.Width, (sy + 0.5) / s.Height, s.Width, s.Height, srcPerSeqPx, maps) : 1;
                 float alpha = op * a * cov;
                 if (alpha <= 0.0005f) continue;
                 Put(dst, x * 4, b, g, r, alpha, mode);

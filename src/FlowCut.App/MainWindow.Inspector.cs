@@ -231,6 +231,28 @@ public sealed partial class MainWindow
                     c.X = c.Y = c.Rotation = 0; c.Scale = 1; c.AnchorX = c.AnchorY = 0.5;
                 });
                 p.Children.Add(reset);
+                if (clip.Kind == ClipKind.Camera)
+                {
+                    p.Children.Add(Ui.Header("Camera"));
+                    p.Children.Add(AnimRow(clip, Prop.Z, "Dolly (Z)", 1, -20000, 20000, 1, 0));
+                    p.Children.Add(AnimRow(clip, Prop.RotationY, "Pan °", 1, -360, 360, 1, 1));
+                    p.Children.Add(AnimRow(clip, Prop.RotationX, "Tilt °", 1, -360, 360, 1, 1));
+                    p.Children.Add(AnimRow(clip, Prop.Zoom, "Zoom (0 = 50 mm)", 1, 0, 50000, 10, 0));
+                    p.Children.Add(AnimRow(clip, Prop.Aperture, "Depth of field", 1, 0, 200, 1, 1));
+                    p.Children.Add(AnimRow(clip, Prop.Focus, "Focus distance (0 = auto)", 1, 0, 50000, 10, 0));
+                    p.Children.Add(Note("The camera looks at every 3D layer. Position X/Y and Rotation (roll) are above. Depth of field blurs layers away from the focus distance."));
+                }
+                else
+                {
+                    p.Children.Add(Ui.Row("3D layer", Switch(clip.Is3D, on => _session.UpdateClip(id, "3D layer", c => c.Is3D = on))));
+                    if (clip.Is3D)
+                    {
+                        p.Children.Add(AnimRow(clip, Prop.Z, "Position Z", 1, -20000, 20000, 1, 0));
+                        p.Children.Add(AnimRow(clip, Prop.RotationX, "X rotation °", 1, -3600, 3600, 1, 1));
+                        p.Children.Add(AnimRow(clip, Prop.RotationY, "Y rotation °", 1, -3600, 3600, 1, 1));
+                        p.Children.Add(Note("Bigger Z is farther away. Add a Camera from Elements to fly around your 3D layers."));
+                    }
+                }
                 // Parenting: follow another layer (often a null object).
                 var others = _session.Sequence.Tracks.Where(t => t.Kind == TrackKind.Video).SelectMany(t => t.Clips)
                     .Where(o => o.Id != clip.Id).Select(o => ((Guid?)o.Id, (o.Kind == ClipKind.Null ? "◇ " : "") + (o.Name ?? _session.Project.FindMedia(o.MediaId)?.Name ?? o.Kind.ToString()))).ToList();

@@ -76,6 +76,12 @@ public sealed record Layer
     public IReadOnlyList<ResolvedEffect> Effects { get; init; } = Array.Empty<ResolvedEffect>();
     public IReadOnlyList<Mask> Masks { get; init; } = Array.Empty<Mask>();
     public int TrackIndex { get; init; }
+    /// <summary>Drop shadow drawn under the layer (distance, angle, softness, opacity).</summary>
+    public ResolvedEffect? Shadow { get; init; }
+    /// <summary>3D layers: content units → canvas pixels through the camera (null for 2D layers).</summary>
+    public Homography? Projection { get; init; }
+    /// <summary>3D layers: distance from the camera (for sorting and depth of field).</summary>
+    public double Depth { get; init; }
     /// <summary>Track matte: the stencil layer (from the track above) and how to read it.</summary>
     public Layer? MatteLayer { get; init; }
     public MatteMode Matte { get; init; }
@@ -108,7 +114,25 @@ public static class FrameEvaluator
             }
         }
         finally { Expressions.CurrentSequence = prevSeq; }
-        return ApplyMattes(layers);
+        return SortDepth(ApplyMattes(layers));
+    }
+
+    /// <summary>Neighbouring 3D layers are drawn far-to-near, so nearer ones cover farther ones (like After Effects).</summary>
+    private static List<Layer> SortDepth(List<Layer> layers)
+    {
+        for (int i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Projection == null) continue;
+            int j = i;
+            while (j < layers.Count && layers[j].Projection != null) j++;
+            if (j - i > 1)
+            {
+                var run = layers.GetRange(i, j - i).Select((l, n) => (l, n)).OrderByDescending(x => x.l.Depth).ThenBy(x => x.n).Select(x => x.l).ToList();
+                for (int n = 0; n < run.Count; n++) layers[i + n] = run[n];
+            }
+            i = j;
+        }
+        return layers;
     }
 
     /// <summary>A layer with a track matte takes the layer on the next track up as its stencil; that layer isn't drawn itself.</summary>
@@ -184,6 +208,7 @@ public static class FrameEvaluator
             case ClipKind.Particles: kind = LayerKind.Particles; cw = W; ch = H; break;
             case ClipKind.Adjustment: kind = LayerKind.Adjustment; cw = W; ch = H; break;
             case ClipKind.Null: return null; // invisible: only moves its children
+            case ClipKind.Camera: return null; // a viewpoint for 3D layers, not a picture
             case ClipKind.Precomp:
                 if (c.CompId == null) return null;
                 kind = LayerKind.Precomp; cw = W; ch = H; // compositions share the canvas size
@@ -199,6 +224,7 @@ public static class FrameEvaluator
         double ax = Animation.Value(c, Prop.AnchorX, lt), ay = Animation.Value(c, Prop.AnchorY, lt);
 
         var effects = new List<ResolvedEffect>();
+        ResolvedEffect? shadow = null;
         foreach (var fx in c.Effects)
         {
             if (!fx.Enabled) continue;
@@ -215,6 +241,7 @@ public static class FrameEvaluator
                 rot += r["rotation"] * Noise.Smooth(ts * f, 37);
                 continue;
             }
+            if (fx.Type == EffectType.DropShadow) { shadow = r; continue; } // drawn by the compositor under the layer
             effects.Add(r);
         }
 
@@ -223,7 +250,29 @@ public static class FrameEvaluator
             .Then(Affine.Rotate(rot))
             .Then(Affine.ScaleBy(fit * scale * scaleXOnly, fit * scale))
             .Then(Affine.Translate(-ax * cw, -ay * ch));
-        if (c.ParentId != null) M = ParentDelta(seq, c, t, 0).Then(M);
+        var parent = c.ParentId != null ? ParentDelta(seq, c, t, 0) : Affine.Identity;
+        if (c.ParentId != null) M = parent.Then(M);
+
+        Homography? projection = null;
+        double depth = 0;
+        if (c.Is3D && kind != LayerKind.Adjustment)
+        {
+            double z = Animation.Value(c, Prop.Z, lt), rx = Animation.Value(c, Prop.RotationX, lt), ry = Animation.Value(c, Prop.RotationY, lt);
+            var world = Mat.Mul(Mat.Translate(W / 2 + x + offX * W, H / 2 + y + offY * H, z),
+                Mat.Mul(Mat.RotY(ry), Mat.Mul(Mat.RotX(rx), Mat.Mul(Mat.RotZ(rot),
+                Mat.Mul(Mat.Scale(fit * scale * scaleXOnly, fit * scale, 1), Mat.Translate(-ax * cw, -ay * ch, 0))))));
+            if (c.ParentId != null)
+                world = Mat.Mul(new double[] { parent.A, parent.C, 0, parent.Tx, parent.B, parent.D, 0, parent.Ty, 0, 0, 1, 0, 0, 0, 0, 1 }, world);
+            var cam = CameraState.For(seq, t);
+            if (cam.Project(seq, world, cw, ch, ax * cw, ay * ch) is not (Homography hp, double d)) return null; // behind the camera
+            projection = hp; depth = d;
+            if (cam.Aperture > 0)
+            {
+                // Depth of field: the further from the focus distance, the softer.
+                double blur = cam.Aperture * Math.Abs(d - cam.Focus) / Math.Max(1, cam.Focus);
+                if (blur >= 0.3) effects.Add(new ResolvedEffect(EffectType.GaussianBlur, new Dictionary<string, double> { ["radius"] = Math.Min(blur, 150) }, null));
+            }
+        }
 
         uint solid = 0xFF000000;
         if (kind == LayerKind.Solid) solid = ParseColor(c.SolidColor ?? "#000000");
@@ -232,6 +281,7 @@ public static class FrameEvaluator
         {
             Kind = kind, Clip = c, Media = m, SourceTime = src, LocalTime = lt, Opacity = opacity, Blend = c.Blend,
             ContentW = cw, ContentH = ch, Transform = M, SolidArgb = solid, Effects = effects, Masks = c.Masks, TrackIndex = index,
+            Projection = projection, Depth = depth, Shadow = shadow,
         };
     }
 

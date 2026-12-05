@@ -230,6 +230,13 @@ public sealed partial class MainWindow
         AddTile(layers, "Colour background", "Solid colour, full frame", () => _session.AddGenerated(ClipKind.Solid));
         AddTile(layers, "Adjustment layer", "Effects for everything below", () => _session.AddGenerated(ClipKind.Adjustment));
         AddTile(layers, "Null object", "Invisible handle: parent layers to it", () => _session.AddGenerated(ClipKind.Null));
+        AddTile(layers, "Camera", "Fly through 3D layers, depth of field", () => _session.AddGenerated(ClipKind.Camera, null, c => c.Name = "Camera"));
+        AddTile(layers, "3D card flip", "A text card that turns in 3D", () => _session.AddGenerated(ClipKind.Text, null, c =>
+        {
+            c.Text!.Text = "FLIP"; c.Text.Size = 200; c.Text.Font = "Anton"; c.Text.Bold = false; c.Is3D = true; c.Name = "3D flip";
+            Animation.SetKey(c, Prop.RotationY, 0, -90, 0).Easing = EasingKind.Overshoot;
+            Animation.SetKey(c, Prop.RotationY, sec * 3 / 4, 0, 0);
+        }));
         p.Children.Add(layers);
 
         p.Children.Add(Ui.Header("Particles"));

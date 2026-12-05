@@ -20,7 +20,7 @@ public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut, Hold, Overshoot, Bo
 /// <summary>Track matte: use the layer directly above as a stencil (AE style); the matte layer itself is hidden.</summary>
 public enum MatteMode { None, Alpha, AlphaInverted, Luma, LumaInverted }
 
-public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles, Null, Precomp }
+public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles, Null, Precomp, Camera }
 
 /// <summary>A file the project references. Times are flicks.</summary>
 public sealed class MediaAsset
@@ -120,6 +120,10 @@ public sealed class Clip
     public Dictionary<string, string> Expressions { get; set; } = new();
     /// <summary>Show this clip only through the layer on the track directly above it.</summary>
     public MatteMode Matte { get; set; }
+    /// <summary>Place the layer in 3D space (Z position, X/Y rotation, seen through the camera).</summary>
+    public bool Is3D { get; set; }
+    /// <summary>Extra animatable values (3D position/rotation, camera zoom, focus, depth of field).</summary>
+    public Dictionary<string, double> Values { get; set; } = new();
 
     [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;
@@ -144,6 +148,7 @@ public sealed class Clip
         c.Effects = Effects.Select(e => e.Clone()).ToList();
         c.Masks = Masks.Select(m => m.Clone()).ToList();
         c.Expressions = new Dictionary<string, string>(Expressions);
+        c.Values = new Dictionary<string, double>(Values);
         c.Text = Text?.Clone();
         c.Shape = Shape?.Clone();
         c.Particles = Particles?.Clone();

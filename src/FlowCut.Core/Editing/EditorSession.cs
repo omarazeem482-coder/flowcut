@@ -307,7 +307,7 @@ public sealed class EditorSession
             var c = new Clip
             {
                 Kind = kind, Start = start, Duration = Math.Max(seq.Rate.FrameDuration, duration ?? 5 * Flicks.PerSecond),
-                Name = kind switch { ClipKind.Text => "Text", ClipKind.Shape => "Shape", ClipKind.Solid => "Colour", ClipKind.Adjustment => "Adjustment", ClipKind.Null => "Null", _ => "Particles" },
+                Name = kind switch { ClipKind.Text => "Text", ClipKind.Shape => "Shape", ClipKind.Solid => "Colour", ClipKind.Adjustment => "Adjustment", ClipKind.Null => "Null", ClipKind.Camera => "Camera", _ => "Particles" },
             };
             switch (kind)
             {

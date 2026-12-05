@@ -22,7 +22,12 @@ public static class Prop
 {
     public const string X = "x", Y = "y", Scale = "scale", Rotation = "rotation", Opacity = "opacity",
         AnchorX = "anchorX", AnchorY = "anchorY", Volume = "volume", Speed = "speed",
-        TrimStart = "shape.trimStart", TrimEnd = "shape.trimEnd";
+        TrimStart = "shape.trimStart", TrimEnd = "shape.trimEnd",
+        // 3D layers and cameras
+        Z = "z", RotationX = "rotationX", RotationY = "rotationY", Zoom = "zoom", Focus = "focus", Aperture = "aperture";
+
+    /// <summary>Properties stored in <see cref="Clip.Values"/> (0 when unset; for zoom/focus 0 means automatic).</summary>
+    public static readonly string[] Extra = { Z, RotationX, RotationY, Zoom, Focus, Aperture };
 
     public static readonly string[] Transform = { X, Y, Scale, Rotation, Opacity, AnchorX, AnchorY };
 
@@ -33,6 +38,7 @@ public static class Prop
         X => "Position X", Y => "Position Y", Scale => "Scale", Rotation => "Rotation", Opacity => "Opacity",
         AnchorX => "Anchor X", AnchorY => "Anchor Y", Volume => "Volume", Speed => "Speed",
         TrimStart => "Trim start", TrimEnd => "Trim end",
+        Z => "Position Z", RotationX => "X rotation", RotationY => "Y rotation", Zoom => "Zoom", Focus => "Focus distance", Aperture => "Depth of field",
         _ when prop.StartsWith("fx.") => prop[(prop.LastIndexOf('.') + 1)..],
         _ => prop,
     };
@@ -167,7 +173,7 @@ public static class Animation
         }
         if (TryEffectParam(c, prop, out var fx, out var name))
             return fx.Params.TryGetValue(name, out var v) ? v : EffectCatalog.Get(fx.Type).Default(name);
-        return 0;
+        return c.Values.TryGetValue(prop, out var ev) ? ev : 0;
     }
 
     public static void SetBase(Clip c, string prop, double v)
@@ -187,6 +193,7 @@ public static class Animation
             case Prop.TrimEnd: if (c.Shape != null) c.Shape.TrimEnd = Math.Clamp(v, 0, 1); return;
         }
         if (TryEffectParam(c, prop, out var fx, out var name)) fx.Params[name] = v;
+        else if (Prop.Extra.Contains(prop)) c.Values[prop] = v;
     }
 
     public static bool TryEffectParam(Clip c, string prop, out Effect fx, out string param)
@@ -247,6 +254,7 @@ public enum EffectType
 {
     GaussianBlur, DirectionalBlur, RadialBlur, Glow, Sharpen, ChromaticAberration, Vhs, FilmGrain, Shake,
     WaveWarp, Vignette, LensFlare, ColorCorrect, ColorWheels, Curves, HslSecondary, Lut, ChromaKey, LumaKey, Invert, Mosaic,
+    DropShadow,
 }
 
 public sealed class Effect
@@ -293,6 +301,7 @@ public static class EffectCatalog
         new(EffectType.ChromaticAberration, "Chromatic aberration", "Stylize", new[] { P("amount", "Amount (px)", 0, 40, 6, 0.5), P("angle", "Angle (°)", -180, 180, 0, 1) }),
         new(EffectType.Mosaic, "Mosaic", "Stylize", new[] { P("size", "Block size (px)", 2, 120, 16, 1) }),
         new(EffectType.Invert, "Invert", "Stylize", new[] { P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.DropShadow, "Drop shadow", "Stylize", new[] { P("distance", "Distance (px)", 0, 300, 14, 1), P("angle", "Angle (°)", 0, 360, 135, 1), P("softness", "Softness (px)", 0, 120, 12, 0.5), P("opacity", "Opacity", 0, 1, 0.6, 0.01) }),
         new(EffectType.Shake, "Camera shake", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 20, 1), P("frequency", "Frequency (Hz)", 0.1, 30, 6, 0.1), P("rotation", "Rotation (°)", 0, 20, 1.5, 0.1) }),
         new(EffectType.WaveWarp, "Wave warp", "Distort", new[] { P("amplitude", "Amplitude (px)", 0, 100, 10, 0.5), P("wavelength", "Wavelength (px)", 5, 800, 120, 1), P("speed", "Speed", 0, 10, 1, 0.1) }),
         new(EffectType.ColorCorrect, "Basic correction", "Colour", new[]

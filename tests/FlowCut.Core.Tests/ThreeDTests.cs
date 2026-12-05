@@ -1,0 +1,99 @@
+using FlowCut.Core.Editing;
+using FlowCut.Core.Model;
+using FlowCut.Core.Rendering;
+using Xunit;
+using static FlowCut.Core.Tests.TestUtil;
+
+namespace FlowCut.Core.Tests;
+
+public class ThreeDTests
+{
+    private static (EditorSession s, Clip box) Box(Action<Clip>? init = null)
+    {
+        var s = new EditorSession();
+        s.SetCanvas(200, 100);
+        var box = s.AddGenerated(ClipKind.Shape, 0, c =>
+        {
+            c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 40; c.Shape.Height = 40; c.Shape.Fill = "#FFFFFF";
+            c.Is3D = true; init?.Invoke(c);
+        }, S(2))!;
+        return (s, box);
+    }
+
+    private static BgraFrame Render(EditorSession s, long t = 0) => new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor()).Render(s.Snapshot(), t, 200, 100);
+    private static int WhiteWidth(BgraFrame f, int y) => Enumerable.Range(0, f.Width).Count(x => (f.GetPixel(x, y) & 0xFF) > 127);
+
+    [Fact]
+    public void AtZeroDepth_LooksExactlyLike2D()
+    {
+        var (s, box) = Box();
+        var three = Render(s);
+        s.UpdateClip(box.Id, "2d", c => c.Is3D = false);
+        var two = Render(s);
+        for (int i = 0; i < two.Data.Length; i++) Assert.InRange(three.Data[i] - two.Data[i], -2, 2);
+        Assert.Equal(40, WhiteWidth(three, 50));
+    }
+
+    [Fact]
+    public void FartherIsSmaller_AndYRotationForeshortens()
+    {
+        double zoom = Math.Round(200 * 1.3889, 1);
+        var (s, _) = Box(c => c.Values[Prop.Z] = zoom); // twice as far from the camera
+        Assert.InRange(WhiteWidth(Render(s), 50), 19, 21);
+
+        var (s2, _) = Box(c => c.Values[Prop.RotationY] = 60);
+        Assert.InRange(WhiteWidth(Render(s2), 50), 18, 22); // cos 60° ≈ 0.5, a little perspective
+        var (s3, _) = Box(c => c.Values[Prop.RotationY] = 90);
+        Assert.InRange(WhiteWidth(Render(s3), 50), 0, 2);   // edge-on
+    }
+
+    [Fact]
+    public void Camera_MovesZoomsAndCanBeBehind()
+    {
+        var (s, _) = Box();
+        var cam = s.AddGenerated(ClipKind.Camera, 0, c => c.X = 50, S(2))!;
+        var f = Render(s);
+        Assert.Equal(0u, f.GetPixel(100, 50) & 0xFF);   // the box moved left by 50…
+        Assert.Equal(255u, f.GetPixel(50, 50) & 0xFF);
+        s.UpdateClip(cam.Id, "zoom", c => { c.X = 0; c.Values[Prop.Zoom] = Math.Round(200 * 1.3889, 1) * 2; c.Values[Prop.Z] = 0; }); // zoom also sets the default distance
+        Assert.InRange(WhiteWidth(Render(s), 50), 38, 42); // longer lens from further back: same size
+        s.UpdateClip(cam.Id, "behind", c => { c.Values[Prop.Zoom] = 0; c.Values[Prop.Z] = 2000; });
+        Assert.Equal(0, WhiteWidth(Render(s), 50));        // camera passed the layer
+    }
+
+    [Fact]
+    public void NearerLayersCoverFarther_AndDepthOfFieldBlurs()
+    {
+        var s = new EditorSession();
+        s.SetCanvas(200, 100);
+        s.AddGenerated(ClipKind.Shape, 0, c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 60; c.Shape.Height = 60; c.Shape.Fill = "#FF0000"; c.Is3D = true; c.Values[Prop.Z] = -50; }, S(2));
+        s.AddGenerated(ClipKind.Shape, 0, c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 60; c.Shape.Height = 60; c.Shape.Fill = "#0000FF"; c.Is3D = true; c.Values[Prop.Z] = 50; }, S(2));
+        // The blue one is on the higher track but farther away: red (nearer) must cover it.
+        Assert.Equal(0xFFFF0000u, Render(s).GetPixel(100, 50));
+        var layers = FrameEvaluator.Evaluate(s.Sequence, _ => null, 0);
+        Assert.True(layers[0].Depth > layers[1].Depth);
+
+        s.AddGenerated(ClipKind.Camera, 0, c => { c.Values[Prop.Aperture] = 20; }, S(2));
+        layers = FrameEvaluator.Evaluate(s.Sequence, _ => null, 0);
+        Assert.All(layers, l => Assert.Contains(l.Effects, e => e.Type == EffectType.GaussianBlur));
+    }
+}
+
+public class DropShadowTests
+{
+    [Fact]
+    public void Shadow_FallsDownRightUnderTheLayer()
+    {
+        var s = new EditorSession();
+        s.SetCanvas(100, 100);
+        s.SetBackground("#FFFFFF");
+        var box = s.AddGenerated(ClipKind.Shape, 0, c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 30; c.Shape.Height = 30; c.Shape.Fill = "#FF0000"; }, S(1))!;
+        var fx = s.AddEffect(box.Id, EffectType.DropShadow)!;
+        s.UpdateEffect(box.Id, fx.Id, "shadow", e => { e.Params["distance"] = 10; e.Params["softness"] = 0; e.Params["opacity"] = 1; e.Params["angle"] = 135; });
+        var f = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor()).Render(s.Snapshot(), 0, 100, 100);
+        Assert.Equal(0xFFFF0000u, f.GetPixel(50, 50));          // the box itself
+        Assert.True((f.GetPixel(70, 70) & 0xFF) < 40);          // shadow below-right of the box
+        Assert.Equal(0xFFFFFFFFu, f.GetPixel(30, 30));          // nothing up-left
+        Assert.Empty(FrameEvaluator.Evaluate(s.Sequence, _ => null, 0)[0].Effects); // not a pixel effect on the layer
+    }
+}

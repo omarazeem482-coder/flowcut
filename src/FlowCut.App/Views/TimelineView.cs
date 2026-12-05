@@ -418,6 +418,7 @@ public sealed partial class TimelineView : UserControl
             ClipKind.Particles => C(0xFFD4537E),
             ClipKind.Null => C(0xFF4A4F63),
             ClipKind.Precomp => C(0xFF3E7A4F),
+            ClipKind.Camera => C(0xFF6B4FA8),
             _ => KindColor(kind),
         };
         if (item?.Status == "Missing") baseCol = C(0xFF6A6A6A);

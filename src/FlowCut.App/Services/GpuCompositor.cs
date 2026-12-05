@@ -54,7 +54,8 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         }
     }
 
-    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null || l.MatteLayer != null
+    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null || l.MatteLayer != null || l.Shadow != null
+        || (l.Projection != null && l.Kind == LayerKind.Solid)
         || (l.Kind == LayerKind.Solid && (l.Masks.Count > 0 || l.Effects.Count > 0)); // solids are 4×4 swatches: masks need full-size sampling
 
     private static Color ToColor(uint argb) => Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
@@ -111,6 +112,20 @@ public sealed class GpuCompositor : ICompositor, IDisposable
             }
             var bmp = Upload(src, cacheable: !prepared && l.Kind != LayerKind.Media);
             seen.Add(src);
+            if (lay.Projection is FlowCut.Core.Rendering.Homography proj)
+            {
+                // 3D layer: Direct2D's 3D transform does the perspective divide (row-vector 4×4 from the homography).
+                var h = proj.Scaled(k, lay.ContentW / src.Width, lay.ContentH / src.Height);
+                var m4 = new Matrix4x4(
+                    (float)h.M00, (float)h.M10, 0, (float)h.M20,
+                    (float)h.M01, (float)h.M11, 0, (float)h.M21,
+                    0, 0, 1, 0,
+                    (float)h.M02, (float)h.M12, 0, (float)h.M22);
+                var b3 = bmp;
+                DrawLayer(ds2 => ds2.DrawImage(new Transform3DEffect { Source = b3, TransformMatrix = m4, InterpolationMode = CanvasImageInterpolation.Linear }), lay, clip, blur * k);
+                if (!(l.Kind != LayerKind.Media && !prepared)) bmp.Dispose();
+                continue;
+            }
             bool smooth = Math.Abs(m.ScaleFactor - 1) > 1e-3 || !m.IsAxisAligned;
             DrawLayer(ds2 =>
             {
