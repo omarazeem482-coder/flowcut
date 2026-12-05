@@ -7,6 +7,7 @@ using FlowCut.Core.Time;
 using FlowCut.Media;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using NAudio.Wave;
 
 namespace FlowCut.App;
@@ -323,6 +324,95 @@ public sealed partial class MainWindow
         body.Children.Add(ToolButton("Import .srt subtitles as captions", () => _ = ImportSrt()));
         body.Children.Add(ToolButton("Save captions as .srt", () => _ = SaveSrt()));
         body.Children.Add(Note("First use downloads the speech model you pick (75–466 MB). Captions are normal text clips — edit words, fonts and animation in the Inspector."));
+
+        if (!standalone) return;
+        // ---- Edit by text: the clip's words; mark words to cut them out of the video.
+        p.Children.Add(Ui.Header("Edit video by text"));
+        p.Children.Add(Note("Select a clip with speech and show its transcript. Click words to mark them (they turn red), then cut them out of the video in one go."));
+        var words = new StackPanel { Spacing = 4 };
+        var marked = new HashSet<int>();
+        List<Word>? current = null;
+        Clip? currentClip = null;
+        var cut = new Button { Content = "Cut marked words", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+        p.Children.Add(ToolButton("Show transcript of selected clip", () =>
+        {
+            if (SelectedMedia("Select a clip with speech on the timeline first.", audio: true) is not (Track _, Clip c, MediaAsset m)) return;
+            _ = RunJob("Transcript", async ct =>
+            {
+                var w = await TranscriptFor(c, m, ct);
+                current = w; currentClip = c; marked.Clear(); cut.IsEnabled = false;
+                words.Children.Clear();
+                if (w == null || w.Count == 0) return "No speech was found in this clip.";
+                foreach (var (line, ls, le) in Captions.Chunk(w, maxChars: 34, dropFillers: false))
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+                    foreach (var (word, idx) in w.Select((x, i) => (x, i)).Where(x => x.x.Start >= ls - 1e-6 && x.x.End <= le + 1e-6))
+                    {
+                        var b = new ToggleButton { Content = word.Text, Padding = new Thickness(5, 2, 5, 2), MinWidth = 0, FontSize = 13 };
+                        if (Captions.Fillers.Contains(word.Text.Trim('.', ',', '!', '?'))) b.Opacity = 0.6; // um, uh…
+                        int wi = idx;
+                        b.Click += (_, _) =>
+                        {
+                            if (b.IsChecked == true) marked.Add(wi); else marked.Remove(wi);
+                            b.Foreground = b.IsChecked == true ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 90, 90)) : null;
+                            cut.IsEnabled = marked.Count > 0;
+                            if (currentClip != null) _session.SetPlayhead(ToTimeline(currentClip, current![wi].Start));
+                        };
+                        row.Children.Add(b);
+                    }
+                    if (row.Children.Count > 0) words.Children.Add(row);
+                }
+                return null;
+            });
+        }));
+        cut.Click += (_, _) =>
+        {
+            if (current == null || currentClip == null || marked.Count == 0) return;
+            // Neighbouring marked words become one cut, padded a little so no syllable is left behind.
+            var ranges = marked.OrderBy(i => i).Select(i => (Flicks.FromSeconds(Math.Max(0, current[i].Start - 0.02)), Flicks.FromSeconds(current[i].End + 0.03))).ToList();
+            var merged = new List<(long, long)>();
+            foreach (var r in ranges)
+                if (merged.Count > 0 && r.Item1 - merged[^1].Item2 < Flicks.FromSeconds(0.12)) merged[^1] = (merged[^1].Item1, Math.Max(merged[^1].Item2, r.Item2));
+                else merged.Add(r);
+            var cid = currentClip.Id;
+            int n = 0;
+            _session.Execute("Cut words", (ed, seq) => seq.Find(cid) is (Track tr, Clip cc) && (n = RangeCutter.RemoveSourceRanges(ed, tr, cc, merged, Flicks.FromSeconds(0.05))) > 0);
+            words.Children.Clear(); marked.Clear(); cut.IsEnabled = false; current = null;
+            ShowMessage("Edit by text", n == 0 ? "Nothing was cut." : $"Cut {n} part{(n == 1 ? "" : "s")} out of the video. Press Ctrl+Z to undo.");
+        };
+        p.Children.Add(new ScrollViewer { Content = words, MaxHeight = 320 });
+        p.Children.Add(cut);
+
+        // ---- All captions as editable text
+        p.Children.Add(Ui.Header("Caption list"));
+        var list = new StackPanel { Spacing = 4 };
+        void FillList()
+        {
+            list.Children.Clear();
+            var caps = _session.Sequence.Tracks.SelectMany(t => t.Clips).Where(c => c.Kind == ClipKind.Text && (c.Name ?? "").StartsWith("Caption")).OrderBy(c => c.Start).ToList();
+            if (caps.Count == 0) { list.Children.Add(Note("No captions yet.")); return; }
+            foreach (var c in caps)
+            {
+                var cid = c.Id;
+                var g = new Grid { ColumnSpacing = 4 };
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var go = new Button { Content = Timecode.Short(c.Start), FontSize = 11, Padding = new Thickness(4, 2, 4, 2), MinWidth = 0 };
+                go.Click += (_, _) => { _session.SetPlayhead(c.Start); _session.Select(cid); };
+                var box = new TextBox { Text = c.Text!.Text, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+                box.LostFocus += (_, _) =>
+                {
+                    if (_session.Sequence.Find(cid) is (Track, Clip cur) && cur.Text!.Text != box.Text)
+                        _session.UpdateClip(cid, "Edit caption", x => { x.Text!.Text = box.Text; x.Text.HighlightLength = Math.Min(x.Text.HighlightLength, Math.Max(0, box.Text.Length - x.Text.HighlightStart)); });
+                };
+                Grid.SetColumn(box, 1);
+                g.Children.Add(go); g.Children.Add(box);
+                list.Children.Add(g);
+            }
+        }
+        FillList();
+        p.Children.Add(ToolButton("Refresh list", FillList));
+        p.Children.Add(new ScrollViewer { Content = list, MaxHeight = 360 });
     }
     private async Task<List<Word>?> TranscriptFor(Clip c, MediaAsset m, CancellationToken ct)
     {
