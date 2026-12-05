@@ -2,7 +2,7 @@
 
 A native Windows 11 video editor: CapCut-simple by default, with a **Pro mode** for precision editing. It is built with C#/.NET 8, WinUI 3 and FFmpeg.
 
-All three phases are in: the editor (timeline, preview, cuts, transitions, export), motion graphics (keyframes, graph editor, text, shapes, 21 effects, colour, masks, speed ramps) and the **Get** tab (link downloader, on-device auto captions, silence / filler-word removal, beat cuts, auto-ducking, voice-over, tracking, auto reframe). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and the phase reports — [`PHASE1`](docs/PHASE1.md), [`PHASE2`](docs/PHASE2.md), [`PHASE3`](docs/PHASE3.md) — for what works and the known limitations.
+All three phases are in: the editor (timeline, preview, cuts, transitions, export), motion graphics (keyframes, graph editor, text, shapes, 21 effects, colour, masks, speed ramps) and the **Get** tab (link downloader, on-device auto captions, silence / filler-word removal, beat cuts, auto-ducking, voice-over, tracking, auto reframe). Phase 4 adds nulls and parenting, precomps, expressions, 3D layers with a camera, pen masks, track mattes, corner pin and planar tracking, custom shaders, RAM preview, a graphics-card preview, AI background removal, 57 fonts and a sound-effects library. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and the phase reports — [`PHASE1`](docs/PHASE1.md), [`PHASE2`](docs/PHASE2.md), [`PHASE3`](docs/PHASE3.md), [`PHASE4`](docs/PHASE4.md) — for what works and the known limitations.
 
 ## Requirements
 
@@ -65,6 +65,7 @@ On the first build, NuGet downloads the Windows App SDK, Win2D and NAudio. If Nu
 | Ctrl+Z / Ctrl+Y | Undo / redo | Ctrl+T | Add cross dissolve |
 | Ctrl+S / Ctrl+O / Ctrl+N | Save / open / new | Ctrl+I / Ctrl+E | Import / export |
 | Shift+S | Snapping on/off | Shift+Z | Zoom timeline to fit |
+| M / Shift+M / Ctrl+M | Add marker / next / previous | Ctrl+Enter | RAM preview |
 
 To change shortcuts, use **View → Edit keyboard shortcuts**, which opens `%LOCALAPPDATA%\FlowCut\shortcuts.json`, then restart FlowCut.
 
