@@ -22,6 +22,15 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // The installer runs "FlowCut.exe --install-fonts" so fonts are ready before the first real launch.
+        if (Environment.GetCommandLineArgs().Contains("--install-fonts"))
+        {
+            FontInstaller.InstallBundled();
+            Exit();
+            return;
+        }
+        // Zip users (or anyone missing a font): install in the background; new fonts show up after a restart.
+        _ = Task.Run(FontInstaller.InstallBundled);
         Notifications.Initialize();
         MainWindowInstance = new MainWindow();
         MainWindowInstance.Activate();

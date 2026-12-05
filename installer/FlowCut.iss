@@ -53,4 +53,6 @@ Root: HKCU; Subkey: "Software\Classes\FlowCut.Project\DefaultIcon"; ValueType: s
 Root: HKCU; Subkey: "Software\Classes\FlowCut.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\FlowCut.exe"" ""%1"""
 
 [Run]
+; Register the bundled fonts for this user before FlowCut first opens.
+Filename: "{app}\FlowCut.exe"; Parameters: "--install-fonts"; StatusMsg: "Installing fonts..."; Flags: runhidden waituntilterminated
 Filename: "{app}\FlowCut.exe"; Description: "Open FlowCut"; Flags: nowait postinstall skipifsilent

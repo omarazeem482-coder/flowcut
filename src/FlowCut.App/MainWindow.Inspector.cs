@@ -215,8 +215,17 @@ public sealed partial class MainWindow
         box.TextChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Edit text", c => { c.Text!.Text = box.Text; c.Name = box.Text.Split('\n')[0]; }));
         p.Children.Add(box);
         _fonts ??= Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies().OrderBy(f => f).ToArray();
-        var font = new ComboBox { ItemsSource = _fonts, SelectedItem = t.Font, IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 400 };
-        font.SelectionChanged += (_, _) => { if (font.SelectedItem is string f) FromInspector(() => _session.UpdateClip(id, "Font", c => c.Text!.Font = f)); };
+        // FlowCut's fonts first (each shown in itself), then everything installed on the PC.
+        var font = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 460 };
+        var bundled = Services.FontInstaller.BundledFamilies;
+        void Head(string text) => font.Items.Add(new ComboBoxItem { Content = text, IsEnabled = false, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        if (bundled.Count > 0) Head("FLOWCUT FONTS");
+        foreach (var f in bundled)
+            font.Items.Add(new ComboBoxItem { Tag = f, Content = new TextBlock { Text = f, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(f), FontSize = 15 } });
+        Head("ON THIS PC");
+        foreach (var f in _fonts.Except(bundled)) font.Items.Add(new ComboBoxItem { Tag = f, Content = f });
+        font.SelectedItem = font.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag as string == t.Font);
+        font.SelectionChanged += (_, _) => { if (font.SelectedItem is ComboBoxItem { Tag: string f }) FromInspector(() => _session.UpdateClip(id, "Font", c => c.Text!.Font = f)); };
         p.Children.Add(Ui.Row("Font", font));
         p.Children.Add(Ui.Row("Size", Num(t.Size, 4, 1000, 2, 0, v => _session.UpdateClip(id, "Text size", c => c.Text!.Size = v))));
         p.Children.Add(Ui.Row("Colour", ColorButton(t.Color, false, v => _session.UpdateClip(id, "Text colour", c => c.Text!.Color = v))));

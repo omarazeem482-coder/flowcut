@@ -59,19 +59,19 @@ public sealed partial class MainWindow
         var g = TileGrid();
         void Text(string title, string sub, Action<Clip> init) => AddTile(g, title, sub, () => _session.AddGenerated(ClipKind.Text, null, c => { init(c); c.Name = c.Text!.Text.Split('\n')[0]; }));
         long sec = Flicks.PerSecond;
-        Text("Title", "Big, bold, centred", c => { c.Text!.Text = "Your title"; c.Text.Size = 150; c.Text.Font = "Segoe UI Black"; FadeInOut(c); });
+        Text("Title", "Big, bold, centred", c => { c.Text!.Text = "YOUR TITLE"; c.Text.Size = 170; c.Text.Font = "Anton"; c.Text.Bold = false; FadeInOut(c); });
         Text("Subtitle", "Clean with a box", c => { c.Text!.Text = "A subtitle line"; c.Text.Size = 56; c.Text.Bold = false; c.Text.Background = "#B0000000"; c.Text.Shadow = false; c.Y = 380; });
-        Text("Social caption", "Outlined, punchy", c => { c.Text!.Text = "wait for it…"; c.Text.Size = 90; c.Text.Font = "Arial Black"; c.Text.OutlineWidth = 6; c.Text.Animator = TextAnimator.FadeByWord; c.Text.AnimatorDuration = sec; });
-        Text("Lower third", "Name and role", c => { c.Text!.Text = "Jordan Rivera\nHost"; c.Text.Size = 52; c.Text.Align = TextAlign.Left; c.Text.Background = "#E03A6DF0"; c.X = -520; c.Y = 330; SlideIn(c); });
+        Text("Social caption", "Outlined, punchy", c => { c.Text!.Text = "wait for it…"; c.Text.Size = 90; c.Text.Font = "Montserrat Black"; c.Text.Bold = false; c.Text.OutlineWidth = 6; c.Text.Animator = TextAnimator.FadeByWord; c.Text.AnimatorDuration = sec; });
+        Text("Lower third", "Name and role", c => { c.Text!.Text = "Jordan Rivera\nHost"; c.Text.Size = 52; c.Text.Font = "Poppins"; c.Text.Align = TextAlign.Left; c.Text.Background = "#E03A6DF0"; c.X = -520; c.Y = 330; SlideIn(c); });
         Text("Neon", "Glowing sign", c =>
         {
-            c.Text!.Text = "neon nights"; c.Text.Size = 140; c.Text.Font = "Segoe Script"; c.Text.Color = "#FFB8F0"; c.Text.Shadow = false;
+            c.Text!.Text = "neon nights"; c.Text.Size = 140; c.Text.Font = "Pacifico"; c.Text.Bold = false; c.Text.Color = "#FFB8F0"; c.Text.Shadow = false;
             var glow = Effect.Create(EffectType.Glow); glow.Params["threshold"] = 0.2; glow.Params["radius"] = 30; glow.Params["intensity"] = 2.2; c.Effects.Add(glow);
         });
-        Text("Typewriter", "Letters appear one by one", c => { c.Text!.Text = "Once upon a time…"; c.Text.Size = 80; c.Text.Font = "Consolas"; c.Text.Bold = false; c.Text.Animator = TextAnimator.Typewriter; c.Text.AnimatorDuration = 2 * sec; });
+        Text("Typewriter", "Letters appear one by one", c => { c.Text!.Text = "Once upon a time…"; c.Text.Size = 80; c.Text.Font = "Special Elite"; c.Text.Bold = false; c.Text.Animator = TextAnimator.Typewriter; c.Text.AnimatorDuration = 2 * sec; });
         Text("Kinetic pop", "Words pop in with overshoot", c =>
         {
-            c.Text!.Text = "MAKE IT POP"; c.Text.Size = 130; c.Text.Font = "Impact"; c.Text.Color = "#FFE14D"; c.Text.OutlineWidth = 4;
+            c.Text!.Text = "MAKE IT POP"; c.Text.Size = 140; c.Text.Font = "Bangers"; c.Text.Bold = false; c.Text.Color = "#FFE14D"; c.Text.OutlineWidth = 4;
             Animation.SetKey(c, Prop.Scale, 0, 0.2, 0).Easing = EasingKind.Overshoot;
             Animation.SetKey(c, Prop.Scale, sec / 2, 1, 0);
         });
@@ -82,8 +82,46 @@ public sealed partial class MainWindow
             Animation.SetKey(c, Prop.Y, 0, 900, 0).Easing = EasingKind.Linear;
             Animation.SetKey(c, Prop.Y, 8 * sec, -900, 0);
         });
-        Text("Slide-up lines", "Each line rises in", c => { c.Text!.Text = "Line one\nLine two\nLine three"; c.Text.Size = 80; c.Text.Animator = TextAnimator.SlideUpByLine; c.Text.AnimatorDuration = (long)(1.5 * sec); });
+        Text("Slide-up lines", "Each line rises in", c => { c.Text!.Text = "Line one\nLine two\nLine three"; c.Text.Size = 80; c.Text.Font = "Oswald"; c.Text.Animator = TextAnimator.SlideUpByLine; c.Text.AnimatorDuration = (long)(1.5 * sec); });
+        Text("Cinematic", "Wide, classic serif", c => { c.Text!.Text = "THE LAST SUMMER"; c.Text.Size = 110; c.Text.Font = "Cinzel"; c.Text.Bold = false; c.Text.Shadow = false; FadeInOut(c); });
+        Text("Arcade", "Retro pixel game", c => { c.Text!.Text = "LEVEL UP!"; c.Text.Size = 80; c.Text.Font = "Press Start 2P"; c.Text.Bold = false; c.Text.Color = "#7CFF6B"; c.Text.OutlineWidth = 6; });
+        Text("Handwritten", "Marker note", c => { c.Text!.Text = "don't miss this"; c.Text.Size = 100; c.Text.Font = "Permanent Marker"; c.Text.Bold = false; c.Rotation = -6; });
+        Text("Elegant", "Wedding script", c => { c.Text!.Text = "Forever"; c.Text.Size = 170; c.Text.Font = "Great Vibes"; c.Text.Bold = false; c.Text.Color = "#F5E1B8"; FadeInOut(c); });
+        Text("Horror", "Dripping letters", c => { c.Text!.Text = "DON'T LOOK"; c.Text.Size = 150; c.Text.Font = "Creepster"; c.Text.Bold = false; c.Text.Color = "#D61F1F"; });
+        Text("Comic", "Fun and loud", c => { c.Text!.Text = "BOOM!"; c.Text.Size = 180; c.Text.Font = "Luckiest Guy"; c.Text.Bold = false; c.Text.Color = "#FFD23F"; c.Text.OutlineWidth = 8; c.Rotation = -8; });
+        Text("Arabic title", "عنوان بخط لالزار", c => { c.Text!.Text = "عنوان رائع"; c.Text.Size = 150; c.Text.Font = "Lalezar"; c.Text.Bold = false; });
         p.Children.Add(g);
+
+        BuildFontGallery(p);
+    }
+
+    /// <summary>Every bundled font, shown in itself. Click: change the selected text's font, or add new text in that font.</summary>
+    private void BuildFontGallery(StackPanel p)
+    {
+        var fams = Services.FontInstaller.BundledFamilies;
+        if (fams.Count == 0) return;
+        p.Children.Add(Ui.Header($"Fonts ({fams.Count})"));
+        p.Children.Add(Note(Services.FontInstaller.InstalledThisSession > 0
+            ? "New fonts were just installed — restart FlowCut once so the preview can use them."
+            : "Select a text clip, then click a font. With nothing selected, a new text is added."));
+        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 160, ItemHeight = 44 };
+        foreach (var f in fams)
+        {
+            var b = new Button
+            {
+                Content = new TextBlock { Text = f, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(f), FontSize = 17, TextTrimming = TextTrimming.CharacterEllipsis },
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0, 0, 6, 6),
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            ToolTipService.SetToolTip(b, f);
+            b.Click += (_, _) =>
+            {
+                if (_session.Selected is (Track _, Clip { Kind: ClipKind.Text } sel)) _session.UpdateClip(sel.Id, "Font", c => { c.Text!.Font = f; c.Text.Bold = false; });
+                else _session.AddGenerated(ClipKind.Text, null, c => { c.Text!.Text = f; c.Text.Font = f; c.Text.Bold = false; c.Name = f; });
+            };
+            wrap.Children.Add(b);
+        }
+        p.Children.Add(wrap);
     }
 
     private static void FadeInOut(Clip c)

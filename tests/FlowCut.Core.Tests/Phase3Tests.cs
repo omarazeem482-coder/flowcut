@@ -206,3 +206,29 @@ public class Phase3Tests
         Assert.Equal(3, s.Sequence.MainTrack!.Clips.Count);
     }
 }
+
+public class FontTests
+{
+    private static string FontsDir()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !Directory.Exists(Path.Combine(d.FullName, "src", "FlowCut.App", "Fonts"))) d = d.Parent;
+        if (d == null) d = new DirectoryInfo(Environment.GetEnvironmentVariable("FLOWCUT_REPO") ?? "."); // runners that build outside the repo
+        return Path.Combine(d.FullName, "src", "FlowCut.App", "Fonts");
+    }
+
+    [Fact]
+    public void BundledFonts_HaveReadableNames()
+    {
+        var files = Directory.GetFiles(FontsDir(), "*.ttf");
+        Assert.True(files.Length >= 90, $"{files.Length} fonts");
+        var anton = FlowCut.Core.Text.FontNames.Read(Path.Combine(FontsDir(), "Anton_400Regular.ttf"))!;
+        Assert.Equal("Anton", anton.Family);
+        var black = FlowCut.Core.Text.FontNames.Read(Path.Combine(FontsDir(), "Montserrat_900Black.ttf"))!;
+        Assert.Equal("Montserrat Black", black.Family);
+        var families = files.Select(FlowCut.Core.Text.FontNames.Read).ToList();
+        Assert.All(families, f => Assert.NotNull(f));
+        Assert.True(families.Select(f => f!.Family).Distinct().Count() >= 55);
+        Assert.Null(FlowCut.Core.Text.FontNames.Parse(new byte[] { 1, 2, 3 }));
+    }
+}
