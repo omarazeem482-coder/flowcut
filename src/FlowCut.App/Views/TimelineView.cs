@@ -839,6 +839,16 @@ public sealed partial class TimelineView : UserControl
             Add("Precompose everything here", () =>
                 s.Precompose(s.Sequence.Tracks.Where(x => x.Kind == TrackKind.Video).SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));
             if (clip.Kind == ClipKind.Precomp && clip.CompId is Guid cid) Add("Open precomp", () => s.OpenComp(cid));
+            if (clip.Kind == ClipKind.Media) Add("Extract audio", () => s.ExtractAudio(clip.Id));
+            var split = new MenuFlyoutSubItem { Text = "Split screen (clips at the playhead)" };
+            foreach (var (lay, name) in new[] { (EditorSession.SplitLayout.SideBySide, "Side by side"), (EditorSession.SplitLayout.Stacked, "Top and bottom"),
+                                                (EditorSession.SplitLayout.ThreeColumns, "Three columns"), (EditorSession.SplitLayout.Grid2x2, "Four (2 × 2)"), (EditorSession.SplitLayout.BigAndSmall, "Picture in picture") })
+            {
+                var item = new MenuFlyoutItem { Text = name };
+                item.Click += (_, _) => s.ApplySplitScreen(lay);
+                split.Items.Add(item);
+            }
+            menu.Items.Add(split);
             Add("Save as template…", () => SaveTemplateRequested?.Invoke(new[] { clip.Id }));
             Add("Save everything here as template…", () => SaveTemplateRequested?.Invoke(
                 s.Sequence.Tracks.SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));

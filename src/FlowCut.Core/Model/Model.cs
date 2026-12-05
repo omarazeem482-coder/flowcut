@@ -28,6 +28,9 @@ public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut, Hold, Overshoot, Bo
 /// <summary>Track matte: use the layer directly above as a stencil (AE style); the matte layer itself is hidden.</summary>
 public enum MatteMode { None, Alpha, AlphaInverted, Luma, LumaInverted }
 
+/// <summary>What fills the empty canvas around a clip that doesn't cover it (CapCut "Canvas").</summary>
+public enum BackgroundFill { None, Blur, Color }
+
 public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles, Null, Precomp, Camera }
 
 /// <summary>A file the project references. Times are flicks.</summary>
@@ -130,6 +133,11 @@ public sealed class Clip
     public MatteMode Matte { get; set; }
     /// <summary>Place the layer in 3D space (Z position, X/Y rotation, seen through the camera).</summary>
     public bool Is3D { get; set; }
+    public bool FlipH { get; set; }
+    public bool FlipV { get; set; }
+    /// <summary>Fill the canvas behind the clip with a blurred, zoomed copy of itself or a colour (vertical video from landscape).</summary>
+    public BackgroundFill Background { get; set; }
+    public string BackgroundColor { get; set; } = "#000000";
     /// <summary>Auto-orient: the layer turns to face the direction it is moving (like a car along a path).</summary>
     public bool AutoOrient { get; set; }
     /// <summary>Motion blur: the layer smears along its movement (like After Effects' switch).</summary>

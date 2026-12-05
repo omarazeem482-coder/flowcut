@@ -747,6 +747,9 @@ public sealed partial class MainWindow
         body.Children.Add(Ui.Row("Music level under speech", duck));
         body.Children.Add(ToolButton("Auto-duck selected music under speech", () => _ = AutoDuck(duck.Value)));
         body.Children.Add(ToolButton("Clean up voice on selected clip", () => _ = CleanVoice(), "Removes hum and background noise and evens out loudness."));
+        var vfx = Ui.Combo(MediaAnalyzer.VoiceEffects.Select(v => (v.Id, v.Name)), "chipmunk");
+        body.Children.Add(Ui.Row("Voice changer", vfx));
+        body.Children.Add(ToolButton("Change the voice on selected clip", () => _ = ChangeVoice(Ui.Selected<string>(vfx) ?? "chipmunk")));
         body.Children.Add(ToolButton("Sync selected clip to the main track by sound", () => _ = SyncByAudio(), "For two cameras or a separate mic recording of the same moment."));
     }
 
@@ -844,6 +847,29 @@ public sealed partial class MainWindow
                 return ed.Insert(track, a, ripple: false);
             });
             return "Added the cleaned voice on an audio track and muted the original clip's sound.";
+        });
+    }
+
+    private Task ChangeVoice(string effect)
+    {
+        if (SelectedMedia("Select a clip with a voice on the timeline first.", audio: true) is not (Track _, Clip c, MediaAsset m)) return Task.CompletedTask;
+        return RunJob("Voice changer", async ct =>
+        {
+            var name = MediaAnalyzer.VoiceEffects.First(v => v.Id == effect).Name;
+            var outPath = Path.Combine(GeneratedDir, $"{Path.GetFileNameWithoutExtension(m.Path)} ({name.ToLower()} voice).wav");
+            var (exit, _, err) = await MediaAnalyzer.VoiceEffectAsync(m.Path, outPath, effect, ct);
+            if (exit != 0) return "FFmpeg couldn't process this sound.\n" + err.Split('\n').LastOrDefault(l => l.Trim().Length > 0);
+            var items = await _library.ImportAsync(new[] { outPath });
+            if (items.FirstOrDefault() is not { } it) return null;
+            _session.Execute("Voice changer: " + name, (ed, seq) =>
+            {
+                if (seq.Find(c.Id) is not (Track, Clip cc)) return false;
+                var a = cc.Clone(); a.Id = Guid.NewGuid(); a.MediaId = it.Asset.Id; a.Effects.Clear(); a.Masks.Clear(); a.Keyframes.Remove(Prop.Speed);
+                var track = ed.FindOrCreateFreeTrack(TrackKind.Audio, a.Start, a.End, skipMain: true);
+                cc.Volume = 0; cc.Keyframes.Remove(Prop.Volume); cc.Expressions.Remove(Prop.Volume); a.Keyframes.Clear();
+                return ed.Insert(track, a, ripple: false);
+            });
+            return $"Added the {name.ToLower()} voice on an audio track and muted the original.";
         });
     }
 

@@ -319,6 +319,19 @@ public sealed partial class MainWindow
             p.Children.Add(Ui.Row("Track matte", matte));
             p.Children.Add(Ui.Row("Motion blur", Switch(clip.MotionBlur, on => _session.UpdateClip(id, "Motion blur", c => c.MotionBlur = on))));
             p.Children.Add(Ui.Row("Auto-orient", Switch(clip.AutoOrient, on => _session.UpdateClip(id, "Auto-orient", c => c.AutoOrient = on))));
+            var flips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var fh = new ToggleButton { Content = "↔ Flip", IsChecked = clip.FlipH }; fh.Click += (_, _) => _session.UpdateClip(id, "Flip", c => c.FlipH = fh.IsChecked == true);
+            var fv = new ToggleButton { Content = "↕ Flip", IsChecked = clip.FlipV }; fv.Click += (_, _) => _session.UpdateClip(id, "Flip", c => c.FlipV = fv.IsChecked == true);
+            flips.Children.Add(fh); flips.Children.Add(fv);
+            p.Children.Add(Ui.Row("Mirror", flips));
+            if (clip.Kind == ClipKind.Media)
+            {
+                var bg = Ui.Combo(new[] { (BackgroundFill.None, "None"), (BackgroundFill.Blur, "Blurred copy"), (BackgroundFill.Color, "Colour") }, clip.Background);
+                bg.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Background", c => c.Background = Ui.Selected<BackgroundFill>(bg)));
+                p.Children.Add(Ui.Row("Background", bg));
+                if (clip.Background == BackgroundFill.Color)
+                    p.Children.Add(Ui.Row("Colour", ColorButton(clip.BackgroundColor, false, v => _session.UpdateClip(id, "Background colour", c => c.BackgroundColor = v))));
+            }
 
             if (!clip.IsGenerated) BuildSpeedSection(p, clip);
             BuildEffectsSection(p, clip);
@@ -443,6 +456,42 @@ public sealed partial class MainWindow
         anim.SelectionChanged += (_, _) => _session.UpdateClip(id, "Text animator", c => c.Text!.Animator = Ui.Selected<TextAnimator>(anim));
         p.Children.Add(Ui.Row("Animator", anim));
         p.Children.Add(Ui.Row("Reveal time (s)", Num(Flicks.ToSeconds(t.AnimatorDuration), 0.1, 30, 0.1, 1, v => _session.UpdateClip(id, "Reveal time", c => c.Text!.AnimatorDuration = Flicks.FromSeconds(v)))));
+        var curve = Ui.Slider(t.Curve, -100, 100, 1);
+        curve.ValueChanged += (_, e) => FromInspector(() => _session.UpdateClip(id, "Curve text", c => c.Text!.Curve = e.NewValue));
+        p.Children.Add(Ui.Row("Curve", curve));
+        var track = Ui.Slider(t.Tracking, -20, 100, 1);
+        track.ValueChanged += (_, e) => FromInspector(() => _session.UpdateClip(id, "Letter spacing", c => c.Text!.Tracking = e.NewValue));
+        p.Children.Add(Ui.Row("Letter spacing", track));
+
+        // Text to speech (Windows voices): reads the text into a sound clip under it.
+        var voices = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices;
+        if (voices.Count > 0)
+        {
+            var voice = Ui.Combo(voices.Select(v => (v.Id, $"{v.DisplayName} ({v.Language})")), Windows.Media.SpeechSynthesis.SpeechSynthesizer.DefaultVoice?.Id ?? voices[0].Id);
+            p.Children.Add(Ui.Row("Voice", voice));
+            var speak = new Button { Content = "Read aloud (text to speech)", HorizontalAlignment = HorizontalAlignment.Stretch };
+            speak.Click += async (_, _) => await SpeakAsync(id, Ui.Selected<string>(voice));
+            p.Children.Add(speak);
+        }
+    }
+
+    private async Task SpeakAsync(Guid clipId, string? voiceId)
+    {
+        if (_session.Sequence.Find(clipId) is not (Track, Clip c) || c.Text is null || c.Text.Text.Trim().Length == 0) return;
+        try
+        {
+            using var synth = new Windows.Media.SpeechSynthesis.SpeechSynthesizer();
+            var v = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(x => x.Id == voiceId);
+            if (v != null) synth.Voice = v;
+            using var stream = await synth.SynthesizeTextToStreamAsync(c.Text.Text.Replace('\n', ' '));
+            var dir = Directory.CreateDirectory(Path.Combine(Services.AppPaths.Root, "Voice")).FullName;
+            var path = Path.Combine(dir, $"Speech {DateTime.Now:yyyyMMdd HHmmss}.wav");
+            using (var input = stream.AsStreamForRead())
+            using (var file = File.Create(path)) await input.CopyToAsync(file);
+            var items = await _library.ImportAsync(new[] { path });
+            if (items.FirstOrDefault() is { } it) _session.AddToTimeline(it.Asset.Id, c.Start);
+        }
+        catch (Exception ex) { ShowMessage("Text to speech", ex.Message); }
     }
 
     private void BuildShapeSection(StackPanel p, Clip clip)

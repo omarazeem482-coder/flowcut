@@ -192,6 +192,7 @@ public static class FrameEvaluator
             }
         }
         var l = ClipLayer(seq, c, t, index, media);
+        if (l != null && c.Background != BackgroundFill.None) layers.Add(BackgroundLayer(seq, c, l));
         if (l != null) layers.Add(l);
     }
 
@@ -279,7 +280,7 @@ public static class FrameEvaluator
         double fit = kind == LayerKind.Media ? Math.Min(W / cw, H / ch) : 1;
         var M = Affine.Translate(W / 2 + x + offX * W, H / 2 + y + offY * H)
             .Then(Affine.Rotate(rot))
-            .Then(Affine.ScaleBy(fit * scale * scaleXOnly, fit * scale))
+            .Then(Affine.ScaleBy(fit * scale * scaleXOnly * (c.FlipH ? -1 : 1), fit * scale * (c.FlipV ? -1 : 1)))
             .Then(Affine.Translate(-ax * cw, -ay * ch));
         var parent = c.ParentId != null ? ParentDelta(seq, c, t, 0) : Affine.Identity;
         if (c.ParentId != null) M = parent.Then(M);
@@ -291,7 +292,7 @@ public static class FrameEvaluator
             double z = Animation.Value(c, Prop.Z, lt), rx = Animation.Value(c, Prop.RotationX, lt), ry = Animation.Value(c, Prop.RotationY, lt);
             var world = Mat.Mul(Mat.Translate(W / 2 + x + offX * W, H / 2 + y + offY * H, z),
                 Mat.Mul(Mat.RotY(ry), Mat.Mul(Mat.RotX(rx), Mat.Mul(Mat.RotZ(rot),
-                Mat.Mul(Mat.Scale(fit * scale * scaleXOnly, fit * scale, 1), Mat.Translate(-ax * cw, -ay * ch, 0))))));
+                Mat.Mul(Mat.Scale(fit * scale * scaleXOnly * (c.FlipH ? -1 : 1), fit * scale * (c.FlipV ? -1 : 1), 1), Mat.Translate(-ax * cw, -ay * ch, 0))))));
             if (c.ParentId != null)
                 world = Mat.Mul(new double[] { parent.A, parent.C, 0, parent.Tx, parent.B, parent.D, 0, parent.Ty, 0, 0, 1, 0, 0, 0, 0, 1 }, world);
             var cam = CameraState.For(seq, t);
@@ -321,6 +322,18 @@ public static class FrameEvaluator
             ContentW = cw, ContentH = ch, Transform = M, SolidArgb = solid, Effects = effects, Masks = c.Masks, TrackIndex = index,
             Projection = projection, Depth = depth, Shadow = shadow,
         };
+    }
+
+    /// <summary>The canvas behind a clip: a blurred copy scaled to fill the frame, or a solid colour.</summary>
+    private static Layer BackgroundLayer(Sequence seq, Clip c, Layer l)
+    {
+        if (c.Background == BackgroundFill.Color || l.Kind != LayerKind.Media)
+            return new Layer { Kind = LayerKind.Solid, SolidArgb = ParseColor(c.BackgroundColor), ContentW = seq.Width, ContentH = seq.Height, TrackIndex = l.TrackIndex, Opacity = l.Opacity };
+        double fill = Math.Max(seq.Width / l.ContentW, seq.Height / l.ContentH) * 1.08;
+        var M = Affine.Translate(seq.Width / 2.0, seq.Height / 2.0).Then(Affine.ScaleBy(fill, fill)).Then(Affine.Translate(-l.ContentW / 2, -l.ContentH / 2));
+        var blur = new ResolvedEffect(EffectType.GaussianBlur, new Dictionary<string, double> { ["radius"] = 45 }, null);
+        var dim = new ResolvedEffect(EffectType.ColorCorrect, new Dictionary<string, double> { ["exposure"] = -0.35 }, null);
+        return l with { Transform = M, Projection = null, Masks = Array.Empty<Mask>(), Effects = new[] { blur, dim }, Shadow = null, Wipe = null, Opacity = l.Opacity, Blend = BlendMode.Normal };
     }
 
     /// <summary>

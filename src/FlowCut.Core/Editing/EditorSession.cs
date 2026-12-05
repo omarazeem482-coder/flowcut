@@ -707,6 +707,71 @@ public sealed class EditorSession
         return made;
     }
 
+    /// <summary>Puts a video clip's sound on its own audio track (same timing) and mutes the video.</summary>
+    public Clip? ExtractAudio(Guid clipId)
+    {
+        Clip? made = null;
+        Execute("Extract audio", (ed, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track { Kind: TrackKind.Video }, Clip c) || Project.FindMedia(c.MediaId) is not { HasAudio: true }) return false;
+            var a = c.Clone();
+            a.Id = Guid.NewGuid();
+            a.Effects.Clear(); a.Masks.Clear(); a.TransitionIn = null; a.ParentId = null; a.Background = BackgroundFill.None;
+            foreach (var p in a.Keyframes.Keys.Where(k => k is not (Prop.Volume or Prop.Speed)).ToList()) a.Keyframes.Remove(p);
+            var track = ed.FindOrCreateFreeTrack(TrackKind.Audio, a.Start, a.End, skipMain: true);
+            if (!ed.Insert(track, a, ripple: false)) return false;
+            c.Volume = 0; c.Keyframes.Remove(Prop.Volume); c.Expressions.Remove(Prop.Volume);
+            made = a;
+            return true;
+        });
+        return made;
+    }
+
+    public enum SplitLayout { SideBySide, Stacked, ThreeColumns, Grid2x2, BigAndSmall }
+
+    /// <summary>
+    /// Arranges the video clips visible at the playhead (bottom track first) into a split-screen layout:
+    /// each fills its cell and is cropped to it.
+    /// </summary>
+    public int ApplySplitScreen(SplitLayout layout)
+    {
+        int n = 0;
+        Execute("Split screen", (_, seq) =>
+        {
+            long t = Playhead;
+            var clips = seq.VideoTracks.Where(tr => !tr.Locked && !tr.Hidden).Select(tr => tr.ClipAt(t)).Where(c => c is { Kind: ClipKind.Media }).Select(c => c!).ToList();
+            var cells = layout switch
+            {
+                SplitLayout.SideBySide => new[] { (0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 0.5, 1.0) },
+                SplitLayout.Stacked => new[] { (0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 1.0, 0.5) },
+                SplitLayout.ThreeColumns => new[] { (0.0, 0.0, 1 / 3.0, 1.0), (1 / 3.0, 0.0, 1 / 3.0, 1.0), (2 / 3.0, 0.0, 1 / 3.0, 1.0) },
+                SplitLayout.Grid2x2 => new[] { (0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 0.5, 0.5), (0.0, 0.5, 0.5, 0.5), (0.5, 0.5, 0.5, 0.5) },
+                _ => new[] { (0.0, 0.0, 1.0, 1.0), (0.62, 0.06, 0.32, 0.32) }, // picture in picture
+            };
+            double W = seq.Width, H = seq.Height;
+            for (int i = 0; i < Math.Min(cells.Length, clips.Count); i++)
+            {
+                var c = clips[i];
+                var m = Project.FindMedia(c.MediaId);
+                if (m == null || m.Width <= 0) continue;
+                var (cx, cy, cw, ch) = cells[i];
+                double fit = Math.Min(W / m.Width, H / m.Height);
+                double cellW = cw * W, cellH = ch * H;
+                double s = Math.Max(cellW / (m.Width * fit), cellH / (m.Height * fit));
+                foreach (var p in new[] { Prop.X, Prop.Y, Prop.Scale, Prop.Rotation }) c.Keyframes.Remove(p);
+                c.Scale = s; c.Rotation = 0; c.AnchorX = c.AnchorY = 0.5;
+                c.X = (cx + cw / 2) * W - W / 2; c.Y = (cy + ch / 2) * H - H / 2;
+                double dispW = m.Width * fit * s, dispH = m.Height * fit * s;
+                double padX = Math.Max(0, (dispW - cellW) / 2 / dispW), padY = Math.Max(0, (dispH - cellH) / 2 / dispH);
+                c.Masks.RemoveAll(x => x.IsCrop);
+                if (padX + padY > 1e-6) c.Masks.Insert(0, new Mask { IsCrop = true, Shape = MaskShape.Rectangle, X = padX, Y = padY, W = 1 - 2 * padX, H = 1 - 2 * padY, Feather = 0 });
+                n++;
+            }
+            return n > 0;
+        });
+        return n;
+    }
+
     /// <summary>Applies a one-click filter (look) to a clip, replacing its previous filter; null removes it.</summary>
     public bool ApplyFilter(Guid clipId, string? filterId) => Execute(filterId == null ? "Remove filter" : "Filter: " + filterId, (_, seq) =>
     {

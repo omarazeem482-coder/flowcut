@@ -376,6 +376,24 @@ public static partial class EffectEngine
                 return f;
             }
             case EffectType.Echo: return f; // handled by the evaluator (it draws the layer at earlier times)
+            case EffectType.SmoothSkin:
+            {
+                // Edge-preserving blur: smooth where neighbours are similar (skin), keep real edges (eyes, hair).
+                var blur = f.Copy();
+                GaussianBlur(blur, Math.Max(0.5, e["radius"] * px));
+                double amt = e["amount"], thr = 6 + (1 - e["detail"]) * 40;
+                var d = f.Data; var bd = blur.Data;
+                Parallel.For(0, f.Height, y =>
+                {
+                    for (int i = y * f.Stride, end = i + f.Stride; i < end; i += 4)
+                    {
+                        double diff = (Math.Abs(bd[i] - d[i]) + Math.Abs(bd[i + 1] - d[i + 1]) + Math.Abs(bd[i + 2] - d[i + 2])) / 3.0;
+                        double w = amt * Math.Exp(-(diff * diff) / (thr * thr));
+                        for (int ch = 0; ch < 3; ch++) d[i + ch] = C(d[i + ch] + (bd[i + ch] - d[i + ch]) * w);
+                    }
+                });
+                return f;
+            }
         }
         return f;
     }

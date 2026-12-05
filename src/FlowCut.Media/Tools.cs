@@ -471,6 +471,30 @@ public static class MediaAnalyzer
         return (e, err);
     }
 
+    /// <summary>Voice changer presets (name, FFmpeg audio filter). Pitch changes keep the speed the same.</summary>
+    public static readonly (string Id, string Name, string Filter)[] VoiceEffects =
+    {
+        ("chipmunk", "Chipmunk", "asetrate=48000*1.5,aresample=48000,atempo=0.6667"),
+        ("high", "Higher", "asetrate=48000*1.22,aresample=48000,atempo=0.82"),
+        ("deep", "Deep", "asetrate=48000*0.78,aresample=48000,atempo=1.282"),
+        ("monster", "Monster", "asetrate=48000*0.62,aresample=48000,atempo=1.613,aecho=0.6:0.5:40:0.3"),
+        ("robot", "Robot", "afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75,volume=1.6"),
+        ("echo", "Echo", "aecho=0.8:0.88:280:0.4"),
+        ("cave", "Cave", "aecho=0.8:0.9:500|900:0.35|0.22"),
+        ("radio", "Radio", "highpass=f=400,lowpass=f=3200,acompressor=threshold=0.1:ratio=6,volume=1.5"),
+        ("phone", "Phone call", "highpass=f=600,lowpass=f=2600,acrusher=bits=10:mode=log:aa=1,volume=1.4"),
+        ("megaphone", "Megaphone", "highpass=f=700,lowpass=f=2800,acompressor=threshold=0.05:ratio=10,volume=2.2,alimiter=limit=0.95"),
+        ("underwater", "Underwater", "lowpass=f=500,aecho=0.6:0.7:60:0.3,volume=1.3"),
+        ("alien", "Alien", "vibrato=f=8:d=0.6,asetrate=48000*1.15,aresample=48000,atempo=0.87"),
+    };
+
+    /// <summary>Writes a voice-changed copy of a file's sound (WAV).</summary>
+    public static Task<(int Exit, string Out, string Err)> VoiceEffectAsync(string input, string output, string effectId, CancellationToken ct)
+    {
+        var fx = VoiceEffects.First(v => v.Id == effectId);
+        return ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[] { "-hide_banner", "-y", "-i", input, "-vn", "-ac", "2", "-ar", "48000", "-af", "aresample=48000," + fx.Filter, "-c:a", "pcm_s16le", output }, ct);
+    }
+
     /// <summary>High-quality upscale (Lanczos + light sharpening) to the given height (new file).</summary>
     public static Task<(int Exit, string Out, string Err)> UpscaleAsync(string input, string output, int height, CancellationToken ct) =>
         ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]

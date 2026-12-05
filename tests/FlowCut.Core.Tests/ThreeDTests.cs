@@ -391,3 +391,58 @@ public class WipePatternTests
         }
     }
 }
+
+public class CapCutToolTests
+{
+    [Fact]
+    public void Flip_BackgroundBlur_ExtractAudio_SplitScreen()
+    {
+        var a = Video(5, "a.mp4"); var b = Video(5, "b.mp4");
+        var s = Session(a, b);
+        s.SetCanvas(64, 36);
+        var ca = s.AddToTimeline(a.Id)!;
+        var src = new SolidFrameSource(m => m.Id == a.Id ? 0xFFFF0000u : 0xFF0000FFu);
+        var r = new FrameRenderer(src, new CpuCompositor());
+
+        // Flip: the layer's own matrix mirrors.
+        s.UpdateClip(ca.Id, "flip", c => c.FlipH = true);
+        Assert.True(FrameEvaluator.ClipLayer(s.Sequence, s.Sequence.Find(ca.Id)!.Value.Clip, 0, 0, s.Project.FindMedia)!.Transform.A < 0);
+
+        // Blurred background: shrink the clip; the edges are filled (not black).
+        s.UpdateClip(ca.Id, "small", c => { c.FlipH = false; c.Scale = 0.5; c.Background = BackgroundFill.Blur; });
+        var f = r.Render(s.Snapshot(), S(1), 64, 36);
+        Assert.True(((f.GetPixel(2, 2) >> 16) & 0xFF) > 60, $"{f.GetPixel(2, 2):X8}");
+        s.UpdateClip(ca.Id, "color", c => { c.Background = BackgroundFill.Color; c.BackgroundColor = "#00FF00"; });
+        Assert.Equal(0xFF00FF00u, r.Render(s.Snapshot(), S(1), 64, 36).GetPixel(2, 2));
+
+        // Extract audio
+        var audio = s.ExtractAudio(ca.Id)!;
+        Assert.Equal(TrackKind.Audio, s.Sequence.Find(audio.Id)!.Value.Track.Kind);
+        Assert.Equal(0, s.Sequence.Find(ca.Id)!.Value.Clip.Volume);
+
+        // Split screen: two clips stacked on tracks → left/right halves.
+        s.UpdateClip(ca.Id, "reset", c => { c.Scale = 1; c.Background = BackgroundFill.None; });
+        s.AddToTimeline(b.Id, 0, s.Sequence.Tracks[1].Id);
+        Assert.Equal(2, s.ApplySplitScreen(FlowCut.Core.Editing.EditorSession.SplitLayout.SideBySide));
+        f = r.Render(s.Snapshot(), S(1), 64, 36);
+        Assert.Equal(0xFFFF0000u, f.GetPixel(10, 18));
+        Assert.Equal(0xFF0000FFu, f.GetPixel(54, 18));
+    }
+
+    [Fact]
+    public void SmoothSkin_SoftensNoise_KeepsEdges()
+    {
+        var f = new BgraFrame(60, 30) { IsOpaque = true };
+        var rnd = new Random(2);
+        for (int y = 0; y < 30; y++) for (int x = 0; x < 60; x++)
+        {
+            int i = y * f.Stride + x * 4; byte v = (byte)((x < 30 ? 120 : 240) + rnd.Next(-6, 7));
+            f.Data[i] = f.Data[i + 1] = f.Data[i + 2] = v; f.Data[i + 3] = 255;
+        }
+        double Var(BgraFrame g) { var vals = Enumerable.Range(2, 20).Select(x => (double)(g.GetPixel(x, 15) & 0xFF)).ToList(); double m = vals.Average(); return vals.Sum(v => (v - m) * (v - m)); }
+        var eff = new ResolvedEffect(EffectType.SmoothSkin, new Dictionary<string, double> { ["amount"] = 1, ["radius"] = 3, ["detail"] = 0.35 }, null);
+        var o = EffectEngine.Apply(f.Copy(), new[] { eff }, 1, new Layer(), new CompositeContext(60, 30));
+        Assert.True(Var(o) < Var(f) * 0.5);
+        Assert.True((o.GetPixel(27, 15) & 0xFF) < 160 && (o.GetPixel(33, 15) & 0xFF) > 200); // the big step stays sharp
+    }
+}

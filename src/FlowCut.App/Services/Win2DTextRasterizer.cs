@@ -27,7 +27,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             : t.Animator == TextAnimator.WaveLoop ? Math.Round(localTime / (double)FlowCut.Core.Time.Flicks.PerSecond, 3) // seconds: it never settles
             : Math.Clamp(localTime / (double)Math.Max(1, t.AnimatorDuration), 0, 1);
         // Static text is rendered once and reused until something changes.
-        string key = $"{t.Text}|{t.Font}|{t.Size}|{t.Color}|{t.Bold}|{t.Italic}|{t.Align}|{t.OutlineWidth}|{t.OutlineColor}|{t.Shadow}|{t.Background}|{t.Animator}|{t.HighlightStart}:{t.HighlightLength}:{t.HighlightColor}|{(progress >= 1 ? 1 : Math.Round(progress, 3))}|{width}x{height}|{scale:0.###}";
+        string key = $"{t.Text}|{t.Font}|{t.Size}|{t.Color}|{t.Bold}|{t.Italic}|{t.Align}|{t.OutlineWidth}|{t.OutlineColor}|{t.Shadow}|{t.Background}|{t.Animator}|{t.HighlightStart}:{t.HighlightLength}:{t.HighlightColor}|{t.Curve}|{t.Tracking}|{(progress >= 1 ? 1 : Math.Round(progress, 3))}|{width}x{height}|{scale:0.###}";
         lock (_gate)
         {
             if (key == _lastKey && _last != null) return _last;
@@ -74,6 +74,8 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             var fill = ParseColor(t.Color);
             var lines = t.Text.Replace("\r", "").Split('\n');
             using var full = new CanvasTextLayout(ds, t.Text.Replace("\r", ""), format, maxW, height) { Options = CanvasDrawTextOptions.EnableColorFont }; // emoji in colour
+            if (Math.Abs(t.Tracking) > 0.01)
+                full.SetCharacterSpacing(0, Math.Max(1, t.Text.Replace("\r", "").Length), 0, (float)(t.Tracking / 100 * t.Size * scale), 0);
             var bounds = full.LayoutBounds;
             float ox = (width - maxW) / 2f, oy = (float)((height - bounds.Height) / 2);
 
@@ -98,7 +100,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                     DrawLayout(ds, lt, t, scale, new Vector2(ox, oy + i * lineH + (float)((1 - e) * lineH * 0.6)), fill, (float)e);
                 }
             }
-            else if (PerLetter(t.Animator) && (t.Animator == TextAnimator.WaveLoop || progress < 1))
+            else if ((PerLetter(t.Animator) && (t.Animator == TextAnimator.WaveLoop || progress < 1)) || Math.Abs(t.Curve) > 0.5)
             {
                 DrawLetters(ds, full, format, t, scale, new Vector2(ox, oy), fill, progress);
             }
@@ -175,6 +177,10 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
         };
         float size = (float)(t.Size * scale);
         int n = units.Count;
+        // Curved text: each letter is moved onto an arc around the middle of its line and turned to follow it.
+        double bend = Math.Clamp(t.Curve, -100, 100) / 100 * Math.PI;
+        double textW = Math.Max(1, full.DrawBounds.Width), arcR = Math.Abs(bend) > 1e-3 ? textW / Math.Abs(bend) : 0;
+        double midX = full.DrawBounds.X + full.DrawBounds.Width / 2;
         for (int i = 0; i < n; i++)
         {
             var (start, len) = units[i];
@@ -185,7 +191,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             var r = new Windows.Foundation.Rect(x0, y0, x1 - x0, y1 - y0);
             // Staggered: each unit takes 35% of the animation time, starting one after another.
             double startAt = n == 1 ? 0 : i / (double)(n - 1) * 0.65;
-            double u = Math.Clamp((progress - startAt) / 0.35, 0, 1);
+            double u = PerLetter(t.Animator) ? Math.Clamp((progress - startAt) / 0.35, 0, 1) : 1;
             float dy = 0, sc = 1, rot = 0, blur = 0, op = 1;
             switch (t.Animator)
             {
@@ -200,8 +206,15 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             using var unit = new CanvasTextLayout(ds, text.Substring(start, len), unitFormat, 100000, 100000) { Options = CanvasDrawTextOptions.EnableColorFont };
             var pos = new Vector2(origin.X + (float)r.X, origin.Y + (float)r.Y);
             var centre = pos + new Vector2((float)r.Width / 2, (float)r.Height / 2);
+            var shift = new Vector2(0, dy);
+            if (arcR > 0)
+            {
+                double a = (r.X + r.Width / 2 - midX) / arcR, sgn = Math.Sign(bend);
+                shift += new Vector2((float)(arcR * Math.Sin(a) - (r.X + r.Width / 2 - midX)), (float)(sgn * arcR * (1 - Math.Cos(a))));
+                rot += (float)(sgn * a * 180 / Math.PI);
+            }
             var old = ds.Transform;
-            ds.Transform = Matrix3x2.CreateTranslation(-centre) * Matrix3x2.CreateScale(sc) * Matrix3x2.CreateRotation(rot * MathF.PI / 180) * Matrix3x2.CreateTranslation(centre + new Vector2(0, dy)) * old;
+            ds.Transform = Matrix3x2.CreateTranslation(-centre) * Matrix3x2.CreateScale(sc) * Matrix3x2.CreateRotation(rot * MathF.PI / 180) * Matrix3x2.CreateTranslation(centre + shift) * old;
             if (blur > 0.5f)
             {
                 using var cl = new CanvasCommandList(ds);

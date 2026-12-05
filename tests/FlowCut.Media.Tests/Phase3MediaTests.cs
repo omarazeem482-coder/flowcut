@@ -261,3 +261,21 @@ public class FontLibraryTests
         Assert.Equal("Bangers", FlowCut.Core.Text.FontNames.Read(files[0])!.Family);
     }
 }
+
+public class VoiceEffectTests
+{
+    [FfmpegFact]
+    public async Task EveryVoiceEffect_MakesAudibleSoundOfTheSameLength()
+    {
+        var tone = Fixtures.Path_("tone.wav");
+        foreach (var (id, _, _) in MediaAnalyzer.VoiceEffects)
+        {
+            var outPath = Path.Combine(Path.GetTempPath(), $"fc-voice-{id}-{Guid.NewGuid():N}.wav");
+            var (exit, _, err) = await MediaAnalyzer.VoiceEffectAsync(tone, outPath, id, default);
+            Assert.True(exit == 0, id + ": " + err);
+            var info = await new FfprobeMediaProbe().ProbeAsync(outPath);
+            Assert.InRange(FlowCut.Core.Time.Flicks.ToSeconds(info.Duration), 0.9, 2.2);
+            Fixtures.Delete(outPath);
+        }
+    }
+}

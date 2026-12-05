@@ -269,6 +269,7 @@ public enum EffectType
     HueSaturation, ChannelMixer, Vibrance, PhotoFilter, Posterize, Threshold,
     FindEdges, Emboss, Stroke, Strobe, LightRays, LightSweep,
     SpillSuppressor, MatteChoker, FourColorGradient, Checkerboard, Grid, Echo,
+    SmoothSkin,
 }
 
 public sealed class Effect
@@ -362,6 +363,7 @@ public static class EffectCatalog
         new(EffectType.FourColorGradient, "4-colour gradient", "Generate", new[] { P("r1", "Top-left R", 0, 255, 255, 1), P("g1", "Top-left G", 0, 255, 80, 1), P("b1", "Top-left B", 0, 255, 120, 1), P("r2", "Top-right R", 0, 255, 80, 1), P("g2", "Top-right G", 0, 255, 160, 1), P("b2", "Top-right B", 0, 255, 255, 1), P("r3", "Bottom-right R", 0, 255, 60, 1), P("g3", "Bottom-right G", 0, 255, 230, 1), P("b3", "Bottom-right B", 0, 255, 160, 1), P("r4", "Bottom-left R", 0, 255, 255, 1), P("g4", "Bottom-left G", 0, 255, 220, 1), P("b4", "Bottom-left B", 0, 255, 60, 1), P("amount", "Blend", 0, 1, 1) }),
         new(EffectType.Checkerboard, "Checkerboard", "Generate", new[] { P("size", "Square size (px)", 4, 400, 60, 1), P("amount", "Blend", 0, 1, 1) }),
         new(EffectType.Grid, "Grid", "Generate", new[] { P("size", "Cell size (px)", 4, 400, 80, 1), P("width", "Line width (px)", 1, 20, 2, 0.5), P("r", "Red", 0, 255, 255, 1), P("g", "Green", 0, 255, 255, 1), P("b", "Blue", 0, 255, 255, 1), P("amount", "Opacity", 0, 1, 1) }),
+        new(EffectType.SmoothSkin, "Smooth skin (retouch)", "Color", new[] { P("amount", "Smoothing", 0, 1, 0.6), P("radius", "Radius (px)", 1, 30, 8, 0.5), P("detail", "Keep detail", 0, 1, 0.35) }),
         new(EffectType.Echo, "Echo", "Time", new[] { P("delay", "Echo time (s)", 0.01, 2, 0.1, 0.01), P("count", "Echoes", 1, 12, 4, 1), P("decay", "Decay", 0, 1, 0.6) }),
         new(EffectType.CustomShader, "Custom shader", "Stylize", new[] { P("amount", "Amount", 0, 1, 1, 0.01), P("param1", "Param 1", -10, 10, 1, 0.01), P("param2", "Param 2", -10, 10, 0, 0.01) }),
         new(EffectType.DropShadow, "Drop shadow", "Stylize", new[] { P("distance", "Distance (px)", 0, 300, 14, 1), P("angle", "Angle (°)", 0, 360, 135, 1), P("softness", "Softness (px)", 0, 120, 12, 0.5), P("opacity", "Opacity", 0, 1, 0.6, 0.01) }),
@@ -467,6 +469,10 @@ public sealed class TextLayer
     public TextAnimator Animator { get; set; } = TextAnimator.None;
     /// <summary>How long the animator takes to reveal the whole text.</summary>
     public long AnimatorDuration { get; set; } = Flicks.PerSecond;
+    /// <summary>Bends the text along an arc: −100…100 (100 = a half circle, positive = smile, negative = frown).</summary>
+    public double Curve { get; set; }
+    /// <summary>Extra space between letters, in % of the size.</summary>
+    public double Tracking { get; set; }
     /// <summary>Characters drawn in <see cref="HighlightColor"/> (karaoke captions). Length 0 = none.</summary>
     public int HighlightStart { get; set; }
     public int HighlightLength { get; set; }
