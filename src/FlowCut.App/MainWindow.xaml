@@ -114,17 +114,11 @@
                         </Button>
                     </Grid>
                     <GridView x:Name="MediaGrid" Grid.Row="1" SelectionMode="Single" CanDragItems="True" IsItemClickEnabled="True"
-                              DragItemsStarting="MediaGrid_DragItemsStarting" DoubleTapped="MediaGrid_DoubleTapped"
+                              DragItemsStarting="MediaGrid_DragItemsStarting" DoubleTapped="MediaGrid_DoubleTapped" RightTapped="MediaGrid_RightTapped"
                               x:FieldModifier="private">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="svc:MediaItem">
                                 <Grid Width="122" Height="96" CornerRadius="6" Background="#FF101014">
-                                    <Grid.ContextFlyout>
-                                        <MenuFlyout>
-                                            <MenuFlyoutItem Text="Add to timeline" Click="MediaAdd_Click" Tag="{x:Bind Id}" />
-                                            <MenuFlyoutItem Text="Remove from project" Click="MediaRemove_Click" Tag="{x:Bind Id}" />
-                                        </MenuFlyout>
-                                    </Grid.ContextFlyout>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="*" />
                                         <RowDefinition Height="22" />

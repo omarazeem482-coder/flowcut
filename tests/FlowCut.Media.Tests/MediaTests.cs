@@ -300,6 +300,10 @@ public class EndToEndExportTests
             Assert.True(during > 0.05, $"tone level {during}");
             Assert.True(during > before * 1.5, $"before {before}, during {during}"); // red.mp4's own 220 Hz tone is under it
         }
-        finally { File.Delete(outPath); }
+        finally
+        {
+            // Windows can hold the file for a moment after the last reader exits.
+            for (int i = 0; i < 20; i++) { try { File.Delete(outPath); break; } catch (IOException) { Thread.Sleep(100); } }
+        }
     }
 }

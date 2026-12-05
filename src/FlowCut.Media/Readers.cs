@@ -151,6 +151,7 @@ public sealed class FfmpegFrameReader : IFrameSource
         public void Dispose()
         {
             ProcessRunner.TryKill(_p);
+            try { _p.WaitForExit(2000); } catch (InvalidOperationException) { } // Windows keeps the file locked until the process is gone
             _p.Dispose();
         }
     }
@@ -254,6 +255,11 @@ public sealed class FfmpegAudioReader : IAudioSource
             return total - total % 8;
         }
 
-        public void Dispose() { ProcessRunner.TryKill(_p); _p.Dispose(); }
+        public void Dispose()
+        {
+            ProcessRunner.TryKill(_p);
+            try { _p.WaitForExit(2000); } catch (InvalidOperationException) { }
+            _p.Dispose();
+        }
     }
 }

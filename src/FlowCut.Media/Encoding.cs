@@ -260,7 +260,13 @@ public sealed class FfmpegEncoderSink : IFrameSink
         lock (_err) return string.Join(" ", _err.ToString().Split('\n').Where(l => l.Trim().Length > 0).TakeLast(3));
     }
 
-    public void Dispose() { if (_p != null) { ProcessRunner.TryKill(_p); _p.Dispose(); } }
+    public void Dispose()
+    {
+        if (_p == null) return;
+        ProcessRunner.TryKill(_p);
+        try { _p.WaitForExit(2000); } catch (InvalidOperationException) { }
+        _p.Dispose();
+    }
 }
 
 /// <summary>Small preview images for the media bin and timeline clips.</summary>

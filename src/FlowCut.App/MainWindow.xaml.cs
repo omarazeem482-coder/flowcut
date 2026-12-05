@@ -567,18 +567,23 @@ public sealed partial class MainWindow : Window
         if ((e.OriginalSource as FrameworkElement)?.DataContext is MediaItem m) _session.AddToTimeline(m.Id);
     }
 
-    private void MediaAdd_Click(object sender, RoutedEventArgs e)
+    /// <summary>Right-click menu for bin items (built in code: Window templates can't wire item event handlers).</summary>
+    private void MediaGrid_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        if (((FrameworkElement)sender).Tag is Guid id) _session.AddToTimeline(id);
-    }
-
-    private void MediaRemove_Click(object sender, RoutedEventArgs e)
-    {
-        if (((FrameworkElement)sender).Tag is Guid id && _library.Find(id) is MediaItem m)
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not MediaItem m) return;
+        var menu = new MenuFlyout();
+        var add = new MenuFlyoutItem { Text = "Add to timeline" };
+        add.Click += (_, _) => _session.AddToTimeline(m.Id);
+        var remove = new MenuFlyoutItem { Text = "Remove from project" };
+        remove.Click += (_, _) =>
         {
-            if (!_session.RemoveMedia(id)) ShowMessage("File is in use", "Delete its clips from the timeline first.");
+            if (!_session.RemoveMedia(m.Id)) ShowMessage("File is in use", "Delete its clips from the timeline first.");
             else _library.Items.Remove(m);
-        }
+        };
+        menu.Items.Add(add);
+        menu.Items.Add(remove);
+        menu.ShowAt((FrameworkElement)e.OriginalSource, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition((FrameworkElement)e.OriginalSource) });
+        e.Handled = true;
     }
 
     private void Root_DragOver(object sender, DragEventArgs e)
