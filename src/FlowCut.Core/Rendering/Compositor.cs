@@ -69,6 +69,11 @@ public sealed class CpuCompositor : ICompositor
         foreach (var l in layers)
         {
             if (l.Opacity <= 0.0005) continue;
+            if (l.MatteLayer != null && l.Matte != MatteMode.None)
+            {
+                DrawMatted(target, l, frameFor, ctx, k);
+                continue;
+            }
             if (l.Kind == LayerKind.Adjustment)
             {
                 if (l.Effects.Count == 0) continue;
@@ -91,6 +96,38 @@ public sealed class CpuCompositor : ICompositor
             if (lay.Effects.Count > 0) src = EffectEngine.Apply(src.Copy(), lay.Effects, srcPerSeqPx, lay, ctx);
             DrawFrame(target, src, lay, k, ctx, srcPerSeqPx);
         }
+    }
+
+    /// <summary>Draws a layer through its track matte: both are drawn alone, the stencil is multiplied in, then the result goes on top.</summary>
+    private void DrawMatted(BgraFrame target, Layer l, Func<Layer, BgraFrame?> frameFor, CompositeContext ctx, double k)
+    {
+        var solo = ctx with { Transparent = true };
+        var fill = new BgraFrame(target.Width, target.Height);
+        Composite(fill, new[] { l with { MatteLayer = null, Matte = MatteMode.None, Blend = BlendMode.Normal } }, frameFor, 0, solo);
+        var stencil = new BgraFrame(target.Width, target.Height);
+        Composite(stencil, new[] { l.MatteLayer! with { Blend = BlendMode.Normal } }, frameFor, 0, solo);
+        var mode = l.Matte;
+        Parallel.For(0, target.Height, y =>
+        {
+            int row = y * target.Stride;
+            for (int i = row; i < row + target.Stride; i += 4)
+            {
+                double a = stencil.Data[i + 3] / 255.0;
+                double m = mode switch
+                {
+                    MatteMode.Alpha => a,
+                    MatteMode.AlphaInverted => 1 - a,
+                    MatteMode.Luma => a * (0.2126 * stencil.Data[i + 2] + 0.7152 * stencil.Data[i + 1] + 0.0722 * stencil.Data[i]) / 255.0,
+                    _ => 1 - a * (0.2126 * stencil.Data[i + 2] + 0.7152 * stencil.Data[i + 1] + 0.0722 * stencil.Data[i]) / 255.0,
+                };
+                fill.Data[i + 3] = (byte)Math.Round(fill.Data[i + 3] * m);
+            }
+        });
+        var full = new Layer
+        {
+            Kind = LayerKind.Media, ContentW = ctx.SeqWidth, ContentH = ctx.SeqHeight, Transform = Affine.Identity, Blend = l.Blend, Opacity = 1,
+        };
+        DrawFrame(target, fill, full, k, ctx, fill.Width / (double)ctx.SeqWidth);
     }
 
     /// <summary>Layers without a layout (legacy/simple) are contain-fitted, then offset/scaled as fractions of the canvas.</summary>
@@ -118,11 +155,12 @@ public sealed class CpuCompositor : ICompositor
     {
         if (lay.Masks.Count == 0) return;
         var masks = lay.Masks;
+        var maps = PathMaps(masks, src.Width, src.Height, srcPerSeqPx);
         Parallel.For(0, src.Height, y =>
         {
             for (int x = 0; x < src.Width; x++)
             {
-                float cov = MaskCoverage(masks, (x + 0.5) / src.Width, (y + 0.5) / src.Height, src.Width, src.Height, srcPerSeqPx);
+                float cov = MaskCoverage(masks, (x + 0.5) / src.Width, (y + 0.5) / src.Height, src.Width, src.Height, srcPerSeqPx, maps);
                 int i = y * src.Stride + x * 4 + 3;
                 src.Data[i] = (byte)(src.Data[i] * cov + 0.5f);
             }
@@ -189,6 +227,7 @@ public sealed class CpuCompositor : ICompositor
         var masks = l.Masks;
         // Feather/expansion come in canvas pixels; convert to source pixels once.
         double maskPxToSrc = srcPerSeqPx;
+        var maps = PathMaps(masks, s.Width, s.Height, maskPxToSrc);
         double diag = Math.Sqrt(W * (double)W + H * (double)H);
         double cxC = W / 2.0, cyC = H / 2.0;
         double? circleR = l.RevealCircle * diag;
@@ -215,7 +254,7 @@ public sealed class CpuCompositor : ICompositor
                 else Sample(s, sx, sy, out b, out g, out r, out a);
                 if (a <= 0.0005f) continue;
                 float cov = 1;
-                if (masks.Count > 0) cov *= MaskCoverage(masks, (sx + 0.5) / s.Width, (sy + 0.5) / s.Height, s.Width, s.Height, maskPxToSrc);
+                if (masks.Count > 0) cov *= MaskCoverage(masks, (sx + 0.5) / s.Width, (sy + 0.5) / s.Height, s.Width, s.Height, maskPxToSrc, maps);
                 if (circleR is double cr)
                 {
                     double d = Math.Sqrt((x + 0.5 - cxC) * (x + 0.5 - cxC) + (y + 0.5 - cyC) * (y + 0.5 - cyC));
@@ -258,13 +297,27 @@ public sealed class CpuCompositor : ICompositor
     }
 
     /// <summary>Union of masks with feathering, in layer-normalised coordinates.</summary>
-    private static float MaskCoverage(IReadOnlyList<Mask> masks, double u, double v, int sw, int sh, double pxToSrc)
+    private static float[]?[]? PathMaps(IReadOnlyList<Mask> masks, int sw, int sh, double pxToSrc)
+    {
+        if (!masks.Any(m => m.Shape == MaskShape.Path)) return null;
+        return masks.Select(m => m.Shape == MaskShape.Path ? MaskRaster.Coverage(m, sw, sh, pxToSrc) : null).ToArray();
+    }
+
+    private static float MaskCoverage(IReadOnlyList<Mask> masks, double u, double v, int sw, int sh, double pxToSrc, float[]?[]? maps = null)
     {
         float any = 0;
         bool anyAdd = false;
         float inv = 1;
-        foreach (var m in masks)
+        for (int mi = 0; mi < masks.Count; mi++)
         {
+            var m = masks[mi];
+            if (maps?[mi] is { } map)
+            {
+                int ix = Math.Clamp((int)(u * sw), 0, sw - 1), iy = Math.Clamp((int)(v * sh), 0, sh - 1);
+                float pc = map[iy * sw + ix] * (float)m.Opacity;
+                if (m.Invert) inv *= 1 - pc; else { any = Math.Max(any, pc); anyAdd = true; }
+                continue;
+            }
             double feather = Math.Max(0.5, m.Feather * pxToSrc), grow = m.Expansion * pxToSrc;
             // Signed distance (in source pixels) from the mask edge; negative = inside.
             double px = u * sw, py = v * sh;

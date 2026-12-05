@@ -117,3 +117,85 @@ public class SolidEdgeTests
         Assert.Equal(0u, f.GetPixel(30, 30) & 0xFF);
     }
 }
+
+public class PathMaskAndMatteTests
+{
+    private static Mask Square(double x0, double y0, double x1, double y1, double feather = 0, double grow = 0) => new()
+    {
+        Shape = MaskShape.Path, Feather = feather, Expansion = grow,
+        Points = { new() { X = x0, Y = y0 }, new() { X = x1, Y = y0 }, new() { X = x1, Y = y1 }, new() { X = x0, Y = y1 } },
+    };
+
+    [Fact]
+    public void PathMask_FillsExactlyLikeARectangle()
+    {
+        var map = MaskRaster.Coverage(Square(0.25, 0.25, 0.75, 0.75), 40, 40, 1);
+        Assert.Equal(1, map[20 * 40 + 20], 3);
+        Assert.Equal(0, map[5 * 40 + 5], 3);
+        Assert.Equal(1, map[10 * 40 + 10], 3);   // first pixel inside (10..30)
+        Assert.Equal(0, map[9 * 40 + 9], 3);
+        Assert.Equal(400, map.Sum(), 1);          // 20 × 20 pixels
+        var half = MaskRaster.Coverage(Square(0.2625, 0.25, 0.75, 0.75), 40, 40, 1);
+        Assert.Equal(0.5, half[20 * 40 + 10], 2); // edge through the middle of a pixel → half covered
+    }
+
+    [Fact]
+    public void PathMask_CurvesGrowAndFeather()
+    {
+        // A circle drawn with 4 bezier points (handle length 0.5523 × radius).
+        double r = 0.3, k = 0.5523 * r;
+        var circle = new Mask
+        {
+            Shape = MaskShape.Path, Feather = 0,
+            Points =
+            {
+                new() { X = 0.5, Y = 0.2, InX = -k, OutX = k }, new() { X = 0.8, Y = 0.5, InY = -k, OutY = k },
+                new() { X = 0.5, Y = 0.8, InX = k, OutX = -k }, new() { X = 0.2, Y = 0.5, InY = k, OutY = -k },
+            },
+        };
+        var map = MaskRaster.Coverage(circle, 100, 100, 1);
+        Assert.InRange(map.Sum(), Math.PI * 30 * 30 * 0.98, Math.PI * 30 * 30 * 1.02);
+        Assert.Equal(0, map[22 * 100 + 22], 3); // corner of the bounding box is outside a circle
+
+        var grown = MaskRaster.Coverage(Square(0.25, 0.25, 0.75, 0.75, grow: 2), 40, 40, 1);
+        Assert.InRange(grown.Sum(), 23.5 * 23.5, 24.5 * 24.5);
+        var soft = MaskRaster.Coverage(Square(0.25, 0.25, 0.75, 0.75, feather: 6), 40, 40, 1);
+        Assert.InRange(soft[20 * 40 + 10], 0.3, 0.7);  // edge is soft
+        Assert.InRange(soft.Sum(), 390, 410);           // blur keeps the area
+    }
+
+    [Fact]
+    public void PathMask_RendersThroughCompositor()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        s.SetCanvas(40, 40);
+        s.AddGenerated(ClipKind.Solid, 0, c => { c.SolidColor = "#FFFFFF"; c.Masks.Add(Square(0.5, 0, 1, 1)); }, S(1));
+        var f = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor()).Render(s.Snapshot(), 0, 40, 40);
+        Assert.Equal(0u, f.GetPixel(10, 20) & 0xFF);
+        Assert.Equal(255u, f.GetPixel(30, 20) & 0xFF);
+    }
+
+    [Fact]
+    public void TrackMatte_ShowsFillOnlyThroughTheLayerAbove()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        s.SetCanvas(40, 40);
+        var fill = s.AddGenerated(ClipKind.Solid, 0, c => c.SolidColor = "#FF0000", S(1))!;           // main track
+        s.AddGenerated(ClipKind.Shape, 0, c => { c.Shape!.Type = ShapeType.Rectangle; c.Shape.Width = 20; c.Shape.Height = 40; c.Shape.Fill = "#FFFFFF"; c.X = -10; }, S(1)); // left half, track above
+        var r = new FrameRenderer(new SolidFrameSource(_ => 0), new CpuCompositor());
+
+        s.UpdateClip(fill.Id, "matte", c => c.Matte = MatteMode.Alpha);
+        var f = r.Render(s.Snapshot(), 0, 40, 40);
+        Assert.Equal(0xFFFF0000u, f.GetPixel(5, 20));   // red shows through the shape
+        Assert.Equal(0xFF000000u, f.GetPixel(35, 20));  // nothing elsewhere, and the white shape itself is hidden
+
+        s.UpdateClip(fill.Id, "matte", c => c.Matte = MatteMode.AlphaInverted);
+        f = r.Render(s.Snapshot(), 0, 40, 40);
+        Assert.Equal(0xFF000000u, f.GetPixel(5, 20));
+        Assert.Equal(0xFFFF0000u, f.GetPixel(35, 20));
+
+        s.UpdateClip(fill.Id, "matte", c => c.Matte = MatteMode.Luma);
+        f = r.Render(s.Snapshot(), 0, 40, 40);
+        Assert.Equal(0xFFFF0000u, f.GetPixel(5, 20));   // white = full
+    }
+}

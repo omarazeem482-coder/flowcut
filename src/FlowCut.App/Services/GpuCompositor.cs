@@ -54,7 +54,7 @@ public sealed class GpuCompositor : ICompositor, IDisposable
         }
     }
 
-    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null
+    private static bool NeedsCpu(Layer l) => l.Kind == LayerKind.Adjustment || l.Dissolve != null || l.RevealCircle != null || l.MatteLayer != null
         || (l.Kind == LayerKind.Solid && (l.Masks.Count > 0 || l.Effects.Count > 0)); // solids are 4×4 swatches: masks need full-size sampling
 
     private static Color ToColor(uint argb) => Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);

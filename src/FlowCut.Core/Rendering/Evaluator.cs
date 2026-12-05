@@ -76,6 +76,9 @@ public sealed record Layer
     public IReadOnlyList<ResolvedEffect> Effects { get; init; } = Array.Empty<ResolvedEffect>();
     public IReadOnlyList<Mask> Masks { get; init; } = Array.Empty<Mask>();
     public int TrackIndex { get; init; }
+    /// <summary>Track matte: the stencil layer (from the track above) and how to read it.</summary>
+    public Layer? MatteLayer { get; init; }
+    public MatteMode Matte { get; init; }
 
     /// <summary>Convenience for tests and simple transitions: offset as a fraction of the canvas.</summary>
     public double OffsetX { get; init; }
@@ -105,7 +108,32 @@ public static class FrameEvaluator
             }
         }
         finally { Expressions.CurrentSequence = prevSeq; }
-        return layers;
+        return ApplyMattes(layers);
+    }
+
+    /// <summary>A layer with a track matte takes the layer on the next track up as its stencil; that layer isn't drawn itself.</summary>
+    private static List<Layer> ApplyMattes(List<Layer> layers)
+    {
+        if (!layers.Any(l => l.Clip?.Matte is not (null or MatteMode.None))) return layers;
+        var res = new List<Layer>();
+        var used = new HashSet<Layer>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var l = layers[i];
+            if (used.Contains(l)) continue;
+            if (l.Clip?.Matte is MatteMode mm && mm != MatteMode.None)
+            {
+                var above = layers.Skip(i + 1).FirstOrDefault(x => x.TrackIndex == l.TrackIndex + 1);
+                if (above != null)
+                {
+                    used.Add(above);
+                    res.Add(l with { MatteLayer = above, Matte = mm });
+                    continue;
+                }
+            }
+            res.Add(l);
+        }
+        return res;
     }
 
     private static void EvaluateTrack(Sequence seq, Track track, int index, Func<Guid, MediaAsset?> media, long t, List<Layer> layers)

@@ -17,6 +17,9 @@ public enum TransitionDirection { Left, Right, Up, Down }
 public enum EasingKind { Linear, EaseIn, EaseOut, EaseInOut, Hold, Overshoot, Bounce, Elastic, Bezier }
 
 /// <summary>What a clip shows. Media clips reference a file; the others are generated.</summary>
+/// <summary>Track matte: use the layer directly above as a stencil (AE style); the matte layer itself is hidden.</summary>
+public enum MatteMode { None, Alpha, AlphaInverted, Luma, LumaInverted }
+
 public enum ClipKind { Media, Text, Shape, Solid, Adjustment, Particles, Null, Precomp }
 
 /// <summary>A file the project references. Times are flicks.</summary>
@@ -115,6 +118,8 @@ public sealed class Clip
     public Guid? CompId { get; set; }
     /// <summary>Property → expression (e.g. "wiggle(2, 30)"), evaluated on top of the keyframed value.</summary>
     public Dictionary<string, string> Expressions { get; set; } = new();
+    /// <summary>Show this clip only through the layer on the track directly above it.</summary>
+    public MatteMode Matte { get; set; }
 
     [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;

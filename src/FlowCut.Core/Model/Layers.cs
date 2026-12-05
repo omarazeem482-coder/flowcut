@@ -330,7 +330,19 @@ public static class EffectCatalog
 
 // ====================================================================== masks
 
-public enum MaskShape { Rectangle, Ellipse }
+public enum MaskShape { Rectangle, Ellipse, Path }
+
+/// <summary>A pen-tool point (layer fractions); In/Out are bezier handle offsets from the point.</summary>
+public sealed class MaskPoint
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double InX { get; set; }
+    public double InY { get; set; }
+    public double OutX { get; set; }
+    public double OutY { get; set; }
+    public MaskPoint Clone() => (MaskPoint)MemberwiseClone();
+}
 
 /// <summary>Shows only part of a layer. Geometry is a fraction of the layer (top-left origin).</summary>
 public sealed class Mask
@@ -347,7 +359,9 @@ public sealed class Mask
     public double Expansion { get; set; }
     public bool Invert { get; set; }
     public double Opacity { get; set; } = 1;
-    public Mask Clone() => (Mask)MemberwiseClone();
+    /// <summary>For <see cref="MaskShape.Path"/>: the closed bezier outline.</summary>
+    public List<MaskPoint> Points { get; set; } = new();
+    public Mask Clone() { var m = (Mask)MemberwiseClone(); m.Points = Points.Select(p => p.Clone()).ToList(); return m; }
 }
 
 // ====================================================================== text, shapes, particles

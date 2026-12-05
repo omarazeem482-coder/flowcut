@@ -458,6 +458,21 @@ public sealed class EditorSession
         return m;
     }
 
+    /// <summary>Adds a pen-drawn bezier mask (points in layer fractions).</summary>
+    public Mask? AddPathMask(Guid clipId, IReadOnlyList<MaskPoint> points)
+    {
+        if (points.Count < 3) return null;
+        Mask? m = null;
+        Execute("Draw mask", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track _, Clip c)) return false;
+            m = new Mask { Shape = MaskShape.Path, Feather = 4, Points = points.Select(p => p.Clone()).ToList() };
+            c.Masks.Add(m);
+            return true;
+        });
+        return m;
+    }
+
     public bool UpdateMask(Guid clipId, Guid maskId, string label, Action<Mask> change) =>
         Execute(label, (_, seq) =>
         {

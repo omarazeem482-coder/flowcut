@@ -251,6 +251,10 @@ public sealed partial class MainWindow
             var blend = Ui.Combo(Enum.GetValues<BlendMode>().Select(b => (b, b.ToString())), clip.Blend);
             blend.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Blend mode", c => c.Blend = Ui.Selected<BlendMode>(blend)));
             p.Children.Add(Ui.Row("Blend", blend));
+            var matte = Ui.Combo(new[] { (MatteMode.None, "None"), (MatteMode.Alpha, "Alpha matte"), (MatteMode.AlphaInverted, "Alpha inverted"), (MatteMode.Luma, "Luma matte"), (MatteMode.LumaInverted, "Luma inverted") }, clip.Matte);
+            ToolTipService.SetToolTip(matte, "Show this clip only through the layer on the track directly above (that layer is hidden).");
+            matte.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Track matte", c => c.Matte = Ui.Selected<MatteMode>(matte)));
+            p.Children.Add(Ui.Row("Track matte", matte));
 
             if (!clip.IsGenerated) BuildSpeedSection(p, clip);
             BuildEffectsSection(p, clip);
@@ -489,7 +493,10 @@ public sealed partial class MainWindow
         rect.Click += (_, _) => _session.AddMask(id, MaskShape.Rectangle);
         var ell = new Button { Content = "Add ellipse" };
         ell.Click += (_, _) => _session.AddMask(id, MaskShape.Ellipse);
-        adds.Children.Add(rect); adds.Children.Add(ell);
+        var pen = new Button { Content = "Draw with pen" };
+        ToolTipService.SetToolTip(pen, "Click points on the preview; drag for curves; click the first point or press Enter to close.");
+        pen.Click += (_, _) => { Overlay.StartPen(id); Overlay.Focus(FocusState.Programmatic); };
+        adds.Children.Add(rect); adds.Children.Add(ell); adds.Children.Add(pen);
         p.Children.Add(adds);
         foreach (var m in clip.Masks)
         {
@@ -502,10 +509,14 @@ public sealed partial class MainWindow
                 body.Children.Add(Ui.Row(label, sl));
                 return sl;
             }
-            S(m.X * 100, -50, 150, "Left %", (x, v) => x.X = v / 100);
-            S(m.Y * 100, -50, 150, "Top %", (x, v) => x.Y = v / 100);
-            S(m.W * 100, 0, 200, "Width %", (x, v) => x.W = v / 100);
-            S(m.H * 100, 0, 200, "Height %", (x, v) => x.H = v / 100);
+            if (m.Shape != MaskShape.Path)
+            {
+                S(m.X * 100, -50, 150, "Left %", (x, v) => x.X = v / 100);
+                S(m.Y * 100, -50, 150, "Top %", (x, v) => x.Y = v / 100);
+                S(m.W * 100, 0, 200, "Width %", (x, v) => x.W = v / 100);
+                S(m.H * 100, 0, 200, "Height %", (x, v) => x.H = v / 100);
+            }
+            else body.Children.Add(Note($"{m.Points.Count} points — drag them on the preview."));
             S(m.Feather, 0, 300, "Feather px", (x, v) => x.Feather = v);
             S(m.Expansion, -200, 200, "Expansion px", (x, v) => x.Expansion = v);
             S(m.Opacity * 100, 0, 100, "Opacity %", (x, v) => x.Opacity = v / 100);
@@ -513,7 +524,7 @@ public sealed partial class MainWindow
             var remove = new Button { Content = "Remove mask" };
             remove.Click += (_, _) => _session.RemoveMask(id, mid);
             body.Children.Add(remove);
-            p.Children.Add(new Expander { Header = m.Shape == MaskShape.Ellipse ? "Ellipse mask" : "Rectangle mask", Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
+            p.Children.Add(new Expander { Header = m.Shape switch { MaskShape.Ellipse => "Ellipse mask", MaskShape.Path => "Pen mask", _ => "Rectangle mask" }, Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
         }
     }
 

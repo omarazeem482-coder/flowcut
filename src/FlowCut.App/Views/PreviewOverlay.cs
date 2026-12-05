@@ -25,15 +25,84 @@ public sealed partial class PreviewOverlay : UserControl
     private Mode _mode;
     private Point _start;
     private double _x0, _y0, _scale0, _rot0;
-    private enum Mode { None, Move, Scale, Rotate }
+    private enum Mode { None, Move, Scale, Rotate, Pen, MaskPoint }
+
+    // Pen tool: click to add corners, click-drag for curves, click the first point (or double-click) to close.
+    private Guid? _penClip;
+    private readonly List<MaskPoint> _pen = new();
+    private bool _penDragging;
+    private (Guid Mask, int Index)? _dragPoint;
+
+    /// <summary>Raised when the pen tool finishes or is cancelled.</summary>
+    public event Action? PenEnded;
+    public bool IsPenActive => _penClip != null;
+
+    public void StartPen(Guid clipId) { _penClip = clipId; _pen.Clear(); _canvas.Invalidate(); ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Cross); }
+
+    public void CancelPen() { _penClip = null; _pen.Clear(); _penDragging = false; _canvas.Invalidate(); ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Arrow); PenEnded?.Invoke(); }
+
+    private void FinishPen()
+    {
+        if (_penClip is Guid id && _pen.Count >= 3) _s?.AddPathMask(id, _pen.ToList());
+        CancelPen();
+    }
+
+    /// <summary>Screen point → layer fractions (0..1 across the layer's own width and height).</summary>
+    private static (double X, double Y) ToLayer(Layer l, Point p, Rect area, double k)
+    {
+        var (x, y) = l.Transform.Invert().Apply((p.X - area.X) / k, (p.Y - area.Y) / k);
+        return (x / l.ContentW, y / l.ContentH);
+    }
+
+    private static Vector2 ToScreen(Layer l, double fx, double fy, Rect area, double k)
+    {
+        var (x, y) = l.Transform.Apply(fx * l.ContentW, fy * l.ContentH);
+        return new Vector2((float)(area.X + x * k), (float)(area.Y + y * k));
+    }
+
+    private void DrawPath(CanvasDrawingSession ds, Layer l, IReadOnlyList<MaskPoint> pts, bool closed, Rect area, double k, Color col)
+    {
+        if (pts.Count == 0) return;
+        using var pb = new CanvasPathBuilder(ds);
+        pb.BeginFigure(ToScreen(l, pts[0].X, pts[0].Y, area, k));
+        int n = closed ? pts.Count : pts.Count - 1;
+        for (int i = 0; i < n; i++)
+        {
+            var a = pts[i]; var b = pts[(i + 1) % pts.Count];
+            pb.AddCubicBezier(ToScreen(l, a.X + a.OutX, a.Y + a.OutY, area, k), ToScreen(l, b.X + b.InX, b.Y + b.InY, area, k), ToScreen(l, b.X, b.Y, area, k));
+        }
+        pb.EndFigure(closed ? CanvasFigureLoop.Closed : CanvasFigureLoop.Open);
+        using var geo = CanvasGeometry.CreatePath(pb);
+        ds.DrawGeometry(geo, col, 1.5f);
+        foreach (var p in pts)
+        {
+            var c = ToScreen(l, p.X, p.Y, area, k);
+            if (p.OutX != 0 || p.OutY != 0)
+            {
+                var o = ToScreen(l, p.X + p.OutX, p.Y + p.OutY, area, k); var i = ToScreen(l, p.X + p.InX, p.Y + p.InY, area, k);
+                ds.DrawLine(i, o, Color.FromArgb(160, col.R, col.G, col.B), 1);
+                ds.FillCircle(o, 3, col); ds.FillCircle(i, 3, col);
+            }
+            ds.FillRectangle(c.X - 4, c.Y - 4, 8, 8, Color.FromArgb(255, 255, 255, 255));
+            ds.DrawRectangle(c.X - 4, c.Y - 4, 8, 8, col, 1.5f);
+        }
+    }
 
     public PreviewOverlay()
     {
+        IsTabStop = true;
         _canvas = new CanvasControl { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         _canvas.Draw += OnDraw;
         _canvas.PointerPressed += OnPressed;
         _canvas.PointerMoved += OnMoved;
-        _canvas.PointerReleased += (_, e) => { _mode = Mode.None; _canvas.ReleasePointerCapture(e.Pointer); };
+        _canvas.PointerReleased += (_, e) => { _mode = Mode.None; _penDragging = false; _dragPoint = null; _canvas.ReleasePointerCapture(e.Pointer); };
+        _canvas.DoubleTapped += (_, e) => { if (_penClip != null) { FinishPen(); e.Handled = true; } };
+        KeyDown += (_, e) =>
+        {
+            if (_penClip == null) return;
+            if (e.Key == Windows.System.VirtualKey.Escape) { CancelPen(); e.Handled = true; }
+            else if (e.Key == Windows.System.VirtualKey.Enter) { FinishPen(); e.Handled = true; }
+        };
         Content = _canvas;
     }
 
@@ -78,6 +147,15 @@ public sealed partial class PreviewOverlay : UserControl
         if (_s == null || SelectedLayer(out var c) is not { } l || c == null || l.Kind == LayerKind.Adjustment) return;
         var (area, k) = View();
         var accent = Color.FromArgb(255, 96, 205, 255);
+        var maskCol = Color.FromArgb(255, 255, 200, 61);
+        foreach (var m in c.Masks.Where(m => m.Shape == MaskShape.Path && m.Points.Count >= 3)) DrawPath(ds, l, m.Points, true, area, k, maskCol);
+        if (_penClip == c.Id)
+        {
+            DrawPath(ds, l, _pen, false, area, k, Color.FromArgb(255, 255, 90, 160));
+            ds.DrawText("Pen: click to add points, drag for curves. Click the first point or press Enter to close. Esc cancels.",
+                (float)area.X + 8, (float)area.Y + 8, Color.FromArgb(255, 255, 255, 255), new Microsoft.Graphics.Canvas.Text.CanvasTextFormat { FontSize = 13 });
+            return;
+        }
         var cs = Corners(l, area, k);
         using (var box = CanvasGeometry.CreatePolygon(ds, cs)) ds.DrawGeometry(box, accent, 1.5f);
         foreach (var p in cs) ds.FillRectangle(p.X - 4, p.Y - 4, 8, 8, accent);
@@ -115,10 +193,34 @@ public sealed partial class PreviewOverlay : UserControl
         if (_s == null) return;
         var pt = e.GetCurrentPoint(_canvas);
         var p = pt.Position;
-        if (SelectedLayer(out var c) is not { } l || c == null || l.Kind == LayerKind.Adjustment) { EmptyClick?.Invoke(); return; }
+        if (SelectedLayer(out var c) is not { } l || c == null || l.Kind == LayerKind.Adjustment) { if (_penClip != null) CancelPen(); EmptyClick?.Invoke(); return; }
         var (area, k) = View();
-        var cs = Corners(l, area, k);
         var v = new Vector2((float)p.X, (float)p.Y);
+        Focus(FocusState.Programmatic);
+        if (_penClip != null)
+        {
+            if (_penClip != c.Id) { CancelPen(); return; }
+            if (pt.Properties.IsRightButtonPressed) { CancelPen(); return; }
+            if (_pen.Count >= 3 && Vector2.Distance(ToScreen(l, _pen[0].X, _pen[0].Y, area, k), v) < 10) { FinishPen(); return; }
+            var (fx, fy) = ToLayer(l, p, area, k);
+            _pen.Add(new MaskPoint { X = fx, Y = fy });
+            _penDragging = true;
+            _mode = Mode.Pen;
+            _canvas.CapturePointer(e.Pointer);
+            _canvas.Invalidate();
+            e.Handled = true;
+            return;
+        }
+        // Drag a point of a pen mask.
+        foreach (var m in c.Masks.Where(m => m.Shape == MaskShape.Path))
+            for (int i = 0; i < m.Points.Count; i++)
+                if (Vector2.Distance(ToScreen(l, m.Points[i].X, m.Points[i].Y, area, k), v) < 8)
+                {
+                    _dragPoint = (m.Id, i); _mode = Mode.MaskPoint;
+                    _canvas.CapturePointer(e.Pointer); e.Handled = true;
+                    return;
+                }
+        var cs = Corners(l, area, k);
         var topMid = (cs[0] + cs[1]) / 2;
         var up = Vector2.Normalize(cs[0] - cs[3] == Vector2.Zero ? new Vector2(0, -1) : cs[0] - cs[3]);
         if (Vector2.Distance(v, topMid + up * 24) < 10) _mode = Mode.Rotate;
@@ -146,6 +248,22 @@ public sealed partial class PreviewOverlay : UserControl
         var p = e.GetCurrentPoint(_canvas).Position;
         if (_s == null || SelectedLayer(out var c) is not { } l || c == null) return;
         var (area, k) = View();
+        if (_mode == Mode.Pen && _penDragging && _pen.Count > 0)
+        {
+            // Dragging out a handle makes the point smooth (symmetrical handles).
+            var (fx, fy) = ToLayer(l, p, area, k);
+            var last = _pen[^1];
+            last.OutX = fx - last.X; last.OutY = fy - last.Y; last.InX = -last.OutX; last.InY = -last.OutY;
+            _canvas.Invalidate();
+            return;
+        }
+        if (_mode == Mode.MaskPoint && _dragPoint is (Guid mid, int idx))
+        {
+            var (fx, fy) = ToLayer(l, p, area, k);
+            _s.UpdateMask(c.Id, mid, "Move mask point", m => { if (idx < m.Points.Count) { m.Points[idx].X = fx; m.Points[idx].Y = fy; } });
+            return;
+        }
+        if (_penClip != null) return;
         if (_mode == Mode.None)
         {
             var cs = Corners(l, area, k);
