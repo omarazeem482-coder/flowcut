@@ -10,6 +10,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write   # lets tagged builds publish a GitHub Release
+
 jobs:
   build:
     runs-on: windows-latest
