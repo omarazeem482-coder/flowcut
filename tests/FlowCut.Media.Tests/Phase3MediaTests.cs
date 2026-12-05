@@ -1,0 +1,118 @@
+using System.Diagnostics;
+using FlowCut.Core.Analysis;
+using FlowCut.Media;
+using Xunit;
+
+namespace FlowCut.Media.Tests;
+
+public class Phase3MediaTests
+{
+    [Fact]
+    public void YtDlp_ParsesProgressLines()
+    {
+        var p = VideoDownloader.ParseProgress("[download]  42.3% of   10.00MiB at    2.50MiB/s ETA 00:03");
+        Assert.NotNull(p);
+        Assert.Equal(0.423, p!.Fraction, 3);
+        Assert.Equal("2.50MiB/s", p.Speed);
+        Assert.Equal("00:03", p.Eta);
+        Assert.Equal("Processing", VideoDownloader.ParseProgress("[Merger] Merging formats into \"x.mp4\"")!.Stage);
+        Assert.Null(VideoDownloader.ParseProgress("[youtube] abc: Downloading webpage"));
+    }
+
+    [Fact]
+    public void YtDlp_ParsesInfoAndBuildsArgs()
+    {
+        var info = VideoDownloader.ParseInfo("""
+            {"title":"My clip","uploader":"me","duration":12.5,"extractor_key":"Generic",
+             "formats":[{"height":360,"vcodec":"avc1"},{"height":1080,"vcodec":"avc1"},{"height":2160,"vcodec":"vp9"},{"height":null},{"vcodec":"none","height":0}]}
+            """);
+        Assert.Equal("My clip", info.Title);
+        Assert.Equal(12.5, info.Duration);
+        Assert.Equal(new[] { 2160, 1080, 360 }, info.Heights.ToArray());
+
+        var a = VideoDownloader.BuildArgs("https://example.com/v", new DownloadOption(DownloadKind.Video, 1080), "out", "ff");
+        Assert.Contains("bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b", a);
+        Assert.Equal("https://example.com/v", a[^1]);
+        Assert.Equal("--", a[^2]); // a link can never be read as an option
+        var mp3 = VideoDownloader.BuildArgs("u", new DownloadOption(DownloadKind.AudioMp3), "out", null);
+        Assert.Contains("mp3", mp3);
+        Assert.DoesNotContain("--ffmpeg-location", mp3);
+    }
+
+    [Fact]
+    public void Whisper_ParsesWordsAndJoinsPieces()
+    {
+        var words = Transcriber.ParseWhisperJson("""
+            {"transcription":[
+              {"offsets":{"from":0,"to":400},"text":" Hello"},
+              {"offsets":{"from":400,"to":600},"text":" won"},
+              {"offsets":{"from":600,"to":900},"text":"derful."},
+              {"offsets":{"from":900,"to":1500},"text":" [BLANK_AUDIO]"},
+              {"offsets":{"from":1500,"to":1800},"text":" world"}]}
+            """);
+        Assert.Equal(3, words.Count);
+        Assert.Equal("wonderful.", words[1].Text);
+        Assert.Equal(0.4, words[1].Start);
+        Assert.Equal(0.9, words[1].End);
+        Assert.Equal(1.5, words[2].Start);
+    }
+
+    [Fact]
+    public void Silence_AndScene_Parsing()
+    {
+        var s = MediaAnalyzer.ParseSilences("[silencedetect @ 0x1] silence_start: 1.5\n[silencedetect @ 0x1] silence_end: 2.75 | silence_duration: 1.25\nsilence_start: 9");
+        Assert.Equal(2, s.Count);
+        Assert.Equal((1.5, 2.75), s[0]);
+        Assert.True(double.IsPositiveInfinity(s[1].End));
+        var sc = MediaAnalyzer.ParseScenes("[Parsed_showinfo_2 @ 0x] n:   0 pts:  30 pts_time:1.001 duration:\n n:   1 pts:  90 pts_time:3.5 ");
+        Assert.Equal(new[] { 1.001, 3.5 }, sc.ToArray());
+    }
+
+    private static string Make(string name, params string[] args)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "flowcut-media-tests", name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path)) return path;
+        var psi = new ProcessStartInfo(FfmpegLocator.Ffmpeg) { RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y" }.Concat(args)) psi.ArgumentList.Add(a);
+        psi.ArgumentList.Add(path);
+        using var p = Process.Start(psi)!;
+        var err = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        if (p.ExitCode != 0) throw new Exception(err);
+        return path;
+    }
+
+    [Fact]
+    public async Task Ffmpeg_FindsSilenceAndEnvelope()
+    {
+        // 1 s tone, 1.5 s silence, 1 s tone.
+        var wav = Make("gap.wav", "-f", "lavfi", "-i", "sine=f=440:d=1:sample_rate=16000", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-f", "lavfi", "-i", "sine=f=440:d=1:sample_rate=16000",
+            "-filter_complex", "[1]atrim=0:1.5[s];[0][s][2]concat=n=3:v=0:a=1", "-ac", "1");
+        var sil = await MediaAnalyzer.SilencesAsync(wav, -40, 0.5, default);
+        var gap = Assert.Single(sil);
+        Assert.InRange(gap.Start, 0.95, 1.05);
+        Assert.InRange(gap.End, 2.45, 2.55);
+
+        var env = await MediaAnalyzer.EnvelopeAsync(wav, 0, 3.5, 100, default);
+        Assert.InRange(env.Length, 348, 352);
+        Assert.True(env[50] > 0.05);
+        Assert.True(env[180] < 0.01);
+    }
+
+    [Fact]
+    public async Task Ffmpeg_FindsScenesAndSamplesFrames()
+    {
+        var v = Make("cuts.mp4", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=10:d=1", "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=10:d=1",
+            "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        var cuts = await MediaAnalyzer.ScenesAsync(v, 0.3, default);
+        var cut = Assert.Single(cuts);
+        Assert.InRange(cut, 0.9, 1.1);
+
+        var frames = await MediaAnalyzer.SampleFramesAsync(v, 160, 90, 0, 2, 5, 80, 80, default);
+        Assert.InRange(frames.Count, 9, 11);
+        Assert.Equal(80, frames[0].Width);
+        Assert.True(frames[0].Data[2] > 200);   // red first
+        Assert.True(frames[^1].Data[0] > 200);  // blue last
+    }
+}

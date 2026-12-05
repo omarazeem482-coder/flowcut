@@ -1,0 +1,208 @@
+using FlowCut.Core.Analysis;
+using FlowCut.Core.Model;
+using FlowCut.Core.Rendering;
+using Xunit;
+using static FlowCut.Core.Tests.TestUtil;
+
+namespace FlowCut.Core.Tests;
+
+public class Phase3Tests
+{
+    private static float[] Clicks(double bpm, double seconds, int rate)
+    {
+        var env = new float[(int)(seconds * rate)];
+        for (int i = 0; i < env.Length; i++) env[i] = 0.01f;
+        double period = 60.0 / bpm;
+        for (double t = 0.25; t < seconds; t += period)
+        {
+            int i = (int)Math.Round(t * rate);
+            for (int k = 0; k < 6 && i + k < env.Length; k++) env[i + k] = (float)(0.8 * Math.Exp(-k * 0.6));
+        }
+        return env;
+    }
+
+    [Fact]
+    public void Beats_FindsTempoAndPositions()
+    {
+        var (beats, bpm) = BeatDetector.Detect(Clicks(120, 10, 100), 100);
+        Assert.InRange(bpm, 116, 124);
+        Assert.InRange(beats.Count, 18, 20);
+        for (int i = 1; i < beats.Count; i++) Assert.InRange(beats[i] - beats[i - 1], 0.45, 0.55);
+        Assert.InRange(beats[0], 0.22, 0.28);
+    }
+
+    [Fact]
+    public void Rms_OfConstantSignal()
+    {
+        var x = Enumerable.Repeat(0.5f, 200).ToArray();
+        var env = Envelope.Rms(x, 2, 10);
+        Assert.Equal(10, env.Length);
+        Assert.All(env, v => Assert.InRange(v, 0.499, 0.501));
+    }
+
+    [Fact]
+    public void Ducking_LowersUnderSpeechOnly()
+    {
+        var env = new float[1000]; // 10 s at 100/s
+        for (int i = 300; i < 500; i++) env[i] = 0.3f; // speech 3–5 s
+        var keys = AutoDucking.Keyframes(env, 100, S(1), duckGain: 0.2, hold: 0);
+        Assert.Equal(1, keys[0].Gain);
+        var low = keys.Where(k => k.Gain < 1).ToList();
+        Assert.Equal(2, low.Count);
+        Assert.Equal(S(4), low[0].Time);   // 1 s offset + 3 s
+        Assert.Equal(S(6), low[1].Time);
+        Assert.Equal(1, keys[^1].Gain);
+        for (int i = 1; i < keys.Count; i++) Assert.True(keys[i].Time > keys[i - 1].Time);
+
+        var s = Session(Song(20));
+        var music = s.AddToTimeline(s.Project.Media[0].Id)!;
+        AutoDucking.Apply(music, keys);
+        Assert.Equal(0.2, Animation.Value(music, Prop.Volume, S(4.5) - music.Start), 3);
+        Assert.Equal(1, Animation.Value(music, Prop.Volume, S(8) - music.Start), 3);
+    }
+
+    [Fact]
+    public void AudioSync_FindsOffset()
+    {
+        var rnd = new Random(3);
+        var a = new float[3000];
+        for (int i = 0; i < a.Length; i++) a[i] = (float)rnd.NextDouble();
+        var b = a.Skip(250).Take(2000).ToArray(); // B started 2.5 s into A
+        var (off, conf) = AudioSync.FindOffset(a, b, 100, 10);
+        Assert.Equal(2.5, off, 2);
+        Assert.True(conf > 0.9);
+    }
+
+    private static BgraFrame Square(int x, int y)
+    {
+        var f = new BgraFrame(160, 120);
+        var rnd = new Random(1);
+        for (int i = 0; i < f.Data.Length; i += 4) { byte v = (byte)rnd.Next(40, 60); f.Data[i] = f.Data[i + 1] = f.Data[i + 2] = v; f.Data[i + 3] = 255; }
+        for (int yy = -6; yy <= 6; yy++)
+            for (int xx = -6; xx <= 6; xx++)
+            {
+                int i = (y + yy) * f.Stride + (x + xx) * 4;
+                byte v = (byte)(xx < 0 ^ yy < 0 ? 230 : 120);
+                f.Data[i] = f.Data[i + 1] = f.Data[i + 2] = v;
+            }
+        return f;
+    }
+
+    [Fact]
+    public void Tracker_FollowsMovingPatch()
+    {
+        var frames = Enumerable.Range(0, 10).Select(i => Square(40 + i * 5, 50 + i * 3)).ToList();
+        var track = PointTracker.Track(frames, 40, 50, 8, 12);
+        Assert.Equal(10, track.Count);
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(40 + i * 5, track[i].X, 0);
+            Assert.Equal(50 + i * 3, track[i].Y, 0);
+        }
+
+        var s = Session(Video(5));
+        var title = s.AddGenerated(ClipKind.Text)!;
+        PointTracker.ApplyAsKeyframes(title, track.Select((p, i) => (S(i * 0.1), p.X, p.Y)).ToList(), 12, 1920, 1080, 160, 120);
+        Assert.Equal((40 - 80) * 12, Animation.Value(title, Prop.X, 0), 1);
+        Assert.Equal((50 + 27 - 60) * 12, Animation.Value(title, Prop.Y, S(0.9)), 1);
+    }
+
+    [Fact]
+    public void Reframe_PansTowardsAction()
+    {
+        var still = new BgraFrame(100, 50);
+        var frames = new List<BgraFrame> { still };
+        for (int k = 0; k < 8; k++)
+        {
+            var f = new BgraFrame(100, 50);
+            for (int y = 0; y < 50; y++) for (int x = 80; x < 95; x++) f.Data[y * f.Stride + x * 4 + 1] = (byte)((k % 2) * 255);
+            frames.Add(f);
+        }
+        var c = AutoReframe.Centres(frames);
+        Assert.True(c[^1] > 0.6);
+
+        var s = Session(Video(5));
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        AutoReframe.Apply(clip, new[] { (0L, 0.5), (S(1), 1.0) }, 1920, 1080, 1080, 1920);
+        Assert.Equal(1920.0 / 1080 * (1920.0 / 1080), clip.Scale, 3); // fill / fit
+        Assert.Equal(0, Animation.Value(clip, Prop.X, 0), 0);
+        Assert.True(Animation.Value(clip, Prop.X, S(1)) < -600); // pans left to show the right side
+    }
+
+    [Fact]
+    public void Captions_ChunkDropFillersAndSrt()
+    {
+        var words = new List<Word>
+        {
+            new("Hello", 0, 0.3), new("um", 0.35, 0.5), new("world.", 0.55, 0.9),
+            new("This", 2.0, 2.2), new("is", 2.25, 2.35), new("a", 2.4, 2.45), new("test", 2.5, 2.9),
+        };
+        var caps = Captions.Chunk(words);
+        Assert.Equal(2, caps.Count);
+        Assert.Equal("Hello world.", caps[0].Text);
+        Assert.Equal("This is a test", caps[1].Text);
+        Assert.Equal(2.0, caps[1].Start);
+        var fill = Assert.Single(Captions.FillerRanges(words));
+        Assert.Equal(0.32, fill.Start, 3);
+        var srt = Captions.ToSrt(caps);
+        Assert.Contains("00:00:02,000 --> 00:00:02,900", srt);
+        Assert.True(srt.StartsWith("1\n00:00:00,000 --> 00:00:00,900\nHello world."));
+    }
+
+    [Fact]
+    public void Captions_SplitLongRuns()
+    {
+        var words = Enumerable.Range(0, 20).Select(i => new Word("word" + i, i * 0.3, i * 0.3 + 0.25)).ToList();
+        var caps = Captions.Chunk(words, maxChars: 20);
+        Assert.True(caps.Count >= 5);
+        Assert.All(caps, c => Assert.True(c.Text.Length <= 20));
+    }
+
+    [Fact]
+    public void RangeCutter_RemovesSilencesAndRipples()
+    {
+        var s = Session(Video(10));
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        var track = s.Sequence.MainTrack!;
+        int n = 0;
+        s.Execute("Remove silences", (ed, seq) =>
+        {
+            n = RangeCutter.RemoveSourceRanges(ed, track, clip, new[] { (S(2), S(3)), (S(6), S(8)), (S(9), S(9.01)) }, S(0.1));
+            return n > 0;
+        });
+        Assert.Equal(2, n);
+        Assert.Equal(3, track.Clips.Count);
+        Assert.Equal(S(7), track.End);
+        Assert.Equal(S(3), track.Clips[1].SourceIn);
+        Assert.Equal(S(8), track.Clips[2].SourceIn);
+        s.Undo();
+        Assert.Single(s.Sequence.MainTrack!.Clips);
+    }
+
+    [Fact]
+    public void Session_AddCaptions_IsOneUndoStep()
+    {
+        var s = Session(Video(10));
+        s.AddToTimeline(s.Project.Media[0].Id);
+        int n = s.AddCaptions(new[] { ("One", S(0), S(1.2)), ("Two", S(1.0), S(2)), ("Three", S(3), S(4)) }, c => c.Y = 400);
+        Assert.Equal(3, n);
+        var track = s.Sequence.Tracks.Single(t => t.Clips.Any(c => c.Kind == ClipKind.Text));
+        Assert.Equal(3, track.Clips.Count);
+        Assert.Equal(S(1.2), track.Clips[1].Start); // overlap trimmed
+        Assert.All(track.Clips, c => Assert.Equal(400, c.Y));
+        s.Undo();
+        Assert.False(s.Sequence.Tracks.Any(t => t.Clips.Any(c => c.Kind == ClipKind.Text)));
+    }
+
+    [Fact]
+    public void Session_SplitAtTimes_CutsMainTrack()
+    {
+        var s = Session(Video(10));
+        var c = s.AddToTimeline(s.Project.Media[0].Id)!;
+        Assert.Equal(3, s.SplitAtTimes(new[] { S(2), S(4), S(6), S(20) }));
+        Assert.Equal(4, s.Sequence.MainTrack!.Clips.Count);
+        s.Undo();
+        Assert.Equal(2, s.SplitAtTimes(new[] { S(1), S(5) }, c.Id));
+        Assert.Equal(3, s.Sequence.MainTrack!.Clips.Count);
+    }
+}

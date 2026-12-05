@@ -1,0 +1,420 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FlowCut.Core.Analysis;
+using FlowCut.Core.Rendering;
+
+namespace FlowCut.Media;
+
+/// <summary>
+/// Finds and installs optional helper tools (yt-dlp, whisper.cpp) in %LOCALAPPDATA%\FlowCut\tools.
+/// The app ships without them; they are fetched on first use from their official GitHub releases.
+/// </summary>
+public static partial class ToolLocator
+{
+    private static readonly string Exe = OperatingSystem.IsWindows() ? ".exe" : "";
+    public static string ToolsDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlowCut", "tools");
+    public static string ModelsDir => Path.Combine(ToolsDir, "models");
+
+    public static string? Find(string name)
+    {
+        var dirs = new List<string?> { ToolsDir, Path.Combine(ToolsDir, name), Path.Combine(AppContext.BaseDirectory, "tools"), AppContext.BaseDirectory };
+        dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+        foreach (var d in dirs)
+        {
+            if (string.IsNullOrWhiteSpace(d)) continue;
+            var p = Path.Combine(d, name + Exe);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    public static string? YtDlp => Find("yt-dlp");
+    public static string? Whisper => Find("whisper-cli") ?? Find("main");
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    static ToolLocator() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("FlowCut/1.0");
+
+    /// <summary>Downloads a URL to a file with progress (0..1). Writes to a temp file first.</summary>
+    public static async Task DownloadFileAsync(string url, string dest, IProgress<double>? progress, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+        long? total = resp.Content.Headers.ContentLength;
+        var tmp = dest + ".part";
+        await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+        await using (var fs = File.Create(tmp))
+        {
+            var buf = new byte[1 << 16]; long done = 0; int n;
+            while ((n = await src.ReadAsync(buf, ct)) > 0)
+            {
+                await fs.WriteAsync(buf.AsMemory(0, n), ct);
+                done += n;
+                if (total > 0) progress?.Report((double)done / total.Value);
+            }
+        }
+        File.Move(tmp, dest, true);
+    }
+
+    /// <summary>Installs yt-dlp (Windows build) if it isn't already present. Returns its path.</summary>
+    public static async Task<string> EnsureYtDlpAsync(IProgress<double>? progress, CancellationToken ct)
+    {
+        if (YtDlp is { } p) return p;
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Install yt-dlp and put it on PATH.");
+        var dest = Path.Combine(ToolsDir, "yt-dlp.exe");
+        await DownloadFileAsync("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", dest, progress, ct);
+        return dest;
+    }
+
+    /// <summary>Installs the whisper.cpp command-line tool (x64 Windows build) if missing.</summary>
+    public static async Task<string> EnsureWhisperAsync(IProgress<double>? progress, CancellationToken ct)
+    {
+        if (Whisper is { } p) return p;
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Install whisper.cpp (whisper-cli) and put it on PATH.");
+        var dir = Path.Combine(ToolsDir, "whisper");
+        var zip = Path.Combine(ToolsDir, "whisper.zip");
+        await DownloadFileAsync("https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip", zip, progress, ct);
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        ZipFile.ExtractToDirectory(zip, dir);
+        File.Delete(zip);
+        // The zip nests binaries in a Release folder; flatten so Find() sees them.
+        foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(ToolsDir, Path.GetFileName(f));
+            File.Copy(f, target, true);
+        }
+        return Whisper ?? throw new FileNotFoundException("whisper-cli.exe was not found in the downloaded package.");
+    }
+
+    /// <summary>Speech model files, smallest first.</summary>
+    public static readonly (string Name, string File, int SizeMb)[] WhisperModels =
+    {
+        ("Tiny (fast)", "ggml-tiny.bin", 75),
+        ("Base (balanced)", "ggml-base.bin", 142),
+        ("Small (accurate)", "ggml-small.bin", 466),
+    };
+
+    public static async Task<string> EnsureModelAsync(string file, IProgress<double>? progress, CancellationToken ct)
+    {
+        var dest = Path.Combine(ModelsDir, file);
+        if (File.Exists(dest)) return dest;
+        await DownloadFileAsync($"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{file}", dest, progress, ct);
+        return dest;
+    }
+}
+
+/// <summary>What a link points to, from yt-dlp's JSON.</summary>
+public sealed record RemoteInfo(string Title, string? Uploader, double Duration, string? Thumbnail, IReadOnlyList<int> Heights, string Extractor);
+
+public enum DownloadKind { Video, AudioMp3, AudioM4a }
+
+public sealed record DownloadOption(DownloadKind Kind, int MaxHeight = 0)
+{
+    public string Label => Kind switch
+    {
+        DownloadKind.AudioMp3 => "Audio (MP3)",
+        DownloadKind.AudioM4a => "Audio (M4A)",
+        _ => MaxHeight > 0 ? $"Video {MaxHeight}p" : "Video (best)",
+    };
+}
+
+/// <summary>Progress line from yt-dlp.</summary>
+public sealed record DownloadProgress(double Fraction, string Speed, string Eta, string Stage);
+
+/// <summary>
+/// Downloads videos with yt-dlp. Only for content the user owns or has permission to use;
+/// the UI shows that notice before every download.
+/// </summary>
+public sealed partial class VideoDownloader
+{
+    public const string RightsNotice = "Only download content you own or have permission to use, and respect each platform's Terms of Service.";
+
+    public async Task<RemoteInfo> ProbeAsync(string url, CancellationToken ct)
+    {
+        var exe = await ToolLocator.EnsureYtDlpAsync(null, ct);
+        var (exit, o, e) = await ProcessRunner.RunAsync(exe, new[] { "-J", "--no-playlist", "--no-warnings", url }, ct);
+        if (exit != 0) throw new InvalidOperationException(FirstError(e) ?? "This link couldn't be read.");
+        return ParseInfo(o);
+    }
+
+    public static RemoteInfo ParseInfo(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        string S(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        double dur = r.TryGetProperty("duration", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0;
+        var heights = new SortedSet<int>();
+        if (r.TryGetProperty("formats", out var fm) && fm.ValueKind == JsonValueKind.Array)
+            foreach (var f in fm.EnumerateArray())
+                if (f.TryGetProperty("height", out var h) && h.ValueKind == JsonValueKind.Number && h.GetInt32() >= 144 &&
+                    (!f.TryGetProperty("vcodec", out var vc) || vc.GetString() != "none"))
+                    heights.Add(h.GetInt32());
+        return new RemoteInfo(S("title") is { Length: > 0 } t ? t : "Untitled", S("uploader"), dur, S("thumbnail") is { Length: > 0 } th ? th : null,
+            heights.Reverse().ToList(), S("extractor_key"));
+    }
+
+    /// <summary>yt-dlp arguments for an option. Video is merged to MP4 (H.264/AAC preferred so it edits smoothly).</summary>
+    public static List<string> BuildArgs(string url, DownloadOption opt, string outDir, string? ffmpegDir)
+    {
+        var a = new List<string> { "--no-playlist", "--newline", "--no-warnings", "--restrict-filenames", "-P", outDir, "-o", "%(title).80s [%(id)s].%(ext)s", "--print", "after_move:filepath" };
+        if (ffmpegDir != null) { a.Add("--ffmpeg-location"); a.Add(ffmpegDir); }
+        switch (opt.Kind)
+        {
+            case DownloadKind.AudioMp3: a.AddRange(new[] { "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0" }); break;
+            case DownloadKind.AudioM4a: a.AddRange(new[] { "-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "m4a" }); break;
+            default:
+                string h = opt.MaxHeight > 0 ? $"[height<={opt.MaxHeight}]" : "";
+                a.AddRange(new[] { "-f", $"bv*{h}[vcodec^=avc1]+ba[ext=m4a]/bv*{h}+ba/b{h}/b", "--merge-output-format", "mp4" });
+                break;
+        }
+        a.Add("--");
+        a.Add(url);
+        return a;
+    }
+
+    [GeneratedRegex(@"\[download\]\s+(?<p>[\d.]+)%(?:.*?at\s+(?<s>\S+))?(?:.*?ETA\s+(?<e>\S+))?")]
+    private static partial Regex ProgressRx();
+
+    public static DownloadProgress? ParseProgress(string line)
+    {
+        var m = ProgressRx().Match(line);
+        if (m.Success && double.TryParse(m.Groups["p"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var p))
+            return new DownloadProgress(p / 100, m.Groups["s"].Value, m.Groups["e"].Value, "Downloading");
+        if (line.StartsWith("[Merger]") || line.StartsWith("[ExtractAudio]") || line.StartsWith("[VideoConvertor]")) return new DownloadProgress(1, "", "", "Processing");
+        return null;
+    }
+
+    /// <summary>Downloads and returns the final file path.</summary>
+    public async Task<string> DownloadAsync(string url, DownloadOption opt, string outDir, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        var exe = await ToolLocator.EnsureYtDlpAsync(null, ct);
+        Directory.CreateDirectory(outDir);
+        var ff = FfmpegLocator.FfmpegPath is { } f ? Path.GetDirectoryName(f) : null;
+        var psi = ProcessRunner.Info(exe, BuildArgs(url, opt, outDir, ff));
+        psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
+        using var p = Process.Start(psi)!;
+        var err = new StringBuilder();
+        var errTask = Task.Run(async () => { string? l; while ((l = await p.StandardError.ReadLineAsync()) != null) lock (err) err.AppendLine(l); });
+        string? final = null;
+        using (ct.Register(() => ProcessRunner.TryKill(p)))
+        {
+            string? line;
+            while ((line = await p.StandardOutput.ReadLineAsync()) != null)
+            {
+                if (ParseProgress(line) is { } pr) progress?.Report(pr);
+                else if (!line.StartsWith('[') && line.Trim().Length > 0 && File.Exists(line.Trim())) final = line.Trim();
+            }
+            await p.WaitForExitAsync(CancellationToken.None);
+        }
+        await errTask;
+        ct.ThrowIfCancellationRequested();
+        if (p.ExitCode != 0 || final == null) throw new InvalidOperationException(FirstError(err.ToString()) ?? "Download failed.");
+        return final;
+    }
+
+    /// <summary>Updates yt-dlp to the latest release (sites change often).</summary>
+    public async Task<string> UpdateAsync(CancellationToken ct)
+    {
+        var exe = await ToolLocator.EnsureYtDlpAsync(null, ct);
+        var (_, o, e) = await ProcessRunner.RunAsync(exe, new[] { "-U" }, ct);
+        return (o + e).Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+    }
+
+    private static string? FirstError(string err) =>
+        err.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("ERROR:"))?.Replace("ERROR:", "").Trim();
+}
+
+/// <summary>Speech to text with whisper.cpp; returns word timings.</summary>
+public sealed class Transcriber
+{
+    public async Task<List<Word>> TranscribeAsync(string mediaPath, double startSeconds, double lengthSeconds, string modelFile, string language,
+        IProgress<(string Stage, double Fraction)>? progress, CancellationToken ct)
+    {
+        progress?.Report(("Getting speech engine", 0));
+        var exe = await ToolLocator.EnsureWhisperAsync(new Progress<double>(f => progress?.Report(("Getting speech engine", f))), ct);
+        var model = await ToolLocator.EnsureModelAsync(modelFile, new Progress<double>(f => progress?.Report(("Getting speech model", f))), ct);
+        var tmp = Path.Combine(Path.GetTempPath(), "flowcut-asr-" + Guid.NewGuid().ToString("N"));
+        var wav = tmp + ".wav";
+        try
+        {
+            progress?.Report(("Preparing audio", 0));
+            var (exit, _, e) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+            {
+                "-hide_banner", "-y", "-ss", ProcessRunner.F(startSeconds), "-t", ProcessRunner.F(lengthSeconds), "-i", mediaPath,
+                "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav,
+            }, ct);
+            if (exit != 0) throw new InvalidOperationException("Couldn't read audio: " + e.Split('\n').LastOrDefault(l => l.Trim().Length > 0));
+            progress?.Report(("Listening", 0));
+            var args = new List<string> { "-m", model, "-f", wav, "-ml", "1", "-sow", "-oj", "-of", tmp, "-pp", "-t", Math.Max(2, Environment.ProcessorCount - 1).ToString() };
+            if (!string.IsNullOrEmpty(language)) { args.Add("-l"); args.Add(language); }
+            var psi = ProcessRunner.Info(exe, args);
+            using var p = Process.Start(psi)!;
+            var outTask = p.StandardOutput.ReadToEndAsync(ct);
+            using (ct.Register(() => ProcessRunner.TryKill(p)))
+            {
+                string? line;
+                while ((line = await p.StandardError.ReadLineAsync()) != null)
+                {
+                    var m = Regex.Match(line, @"progress\s*=\s*(\d+)%");
+                    if (m.Success) progress?.Report(("Listening", int.Parse(m.Groups[1].Value) / 100.0));
+                }
+                await p.WaitForExitAsync(CancellationToken.None);
+            }
+            ct.ThrowIfCancellationRequested();
+            if (!File.Exists(tmp + ".json")) throw new InvalidOperationException("Speech recognition failed.");
+            var words = ParseWhisperJson(await File.ReadAllTextAsync(tmp + ".json", ct));
+            return words.Select(w => w with { Start = w.Start + startSeconds, End = w.End + startSeconds }).ToList();
+        }
+        finally
+        {
+            foreach (var f in new[] { wav, tmp + ".json" }) try { File.Delete(f); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>Parses whisper.cpp -oj output (one word per segment with -ml 1) into words.</summary>
+    public static List<Word> ParseWhisperJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var res = new List<Word>();
+        if (!doc.RootElement.TryGetProperty("transcription", out var tr)) return res;
+        foreach (var seg in tr.EnumerateArray())
+        {
+            var text = seg.GetProperty("text").GetString() ?? "";
+            if (text.Trim().Length == 0 || text.Trim().StartsWith('[')) continue; // [BLANK_AUDIO], [Music] …
+            var off = seg.GetProperty("offsets");
+            double s = off.GetProperty("from").GetDouble() / 1000, e = off.GetProperty("to").GetDouble() / 1000;
+            // whisper splits some words into pieces without a leading space; join them back.
+            if (res.Count > 0 && !text.StartsWith(' ') && !text.StartsWith(' '))
+                res[^1] = res[^1] with { Text = res[^1].Text + text, End = e };
+            else res.Add(new Word(text.Trim(), s, e));
+        }
+        return res;
+    }
+}
+
+/// <summary>FFmpeg-based analysis: loudness envelopes, silence, scene cuts, frame sampling.</summary>
+public static class MediaAnalyzer
+{
+    /// <summary>Loudness envelope (RMS, <paramref name="rate"/> values per second) of a range of a file.</summary>
+    public static async Task<float[]> EnvelopeAsync(string path, double start, double length, int rate, CancellationToken ct)
+    {
+        const int sr = 8000;
+        var psi = ProcessRunner.Info(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-nostdin", "-ss", ProcessRunner.F(start), "-t", ProcessRunner.F(length), "-i", path,
+            "-vn", "-ac", "1", "-ar", sr.ToString(), "-f", "f32le", "pipe:1",
+        });
+        using var p = Process.Start(psi)!;
+        ProcessRunner.DrainStderr(p);
+        using var ms = new MemoryStream();
+        using (ct.Register(() => ProcessRunner.TryKill(p)))
+        {
+            await p.StandardOutput.BaseStream.CopyToAsync(ms, ct);
+            await p.WaitForExitAsync(CancellationToken.None);
+        }
+        return ToEnvelope(ms.GetBuffer(), (int)ms.Length, sr / rate);
+    }
+
+    private static float[] ToEnvelope(byte[] buf, int len, int hop)
+    {
+        var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(buf.AsSpan(0, len / 4 * 4));
+        return Envelope.Rms(samples, 1, hop);
+    }
+
+    /// <summary>Silent ranges (seconds, relative to the file) using ffmpeg's silencedetect.</summary>
+    public static async Task<List<(double Start, double End)>> SilencesAsync(string path, double thresholdDb, double minSeconds, CancellationToken ct)
+    {
+        var (_, _, e) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-nostdin", "-i", path, "-vn", "-af", $"silencedetect=noise={ProcessRunner.F(thresholdDb)}dB:d={ProcessRunner.F(minSeconds)}", "-f", "null", "-",
+        }, ct);
+        return ParseSilences(e);
+    }
+
+    public static List<(double Start, double End)> ParseSilences(string stderr)
+    {
+        var res = new List<(double, double)>();
+        double? s = null;
+        foreach (Match m in Regex.Matches(stderr, @"silence_(start|end):\s*(-?[\d.]+)"))
+        {
+            double v = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            if (m.Groups[1].Value == "start") s = Math.Max(0, v);
+            else if (s != null) { res.Add((s.Value, v)); s = null; }
+        }
+        if (s != null) res.Add((s.Value, double.PositiveInfinity));
+        return res;
+    }
+
+    /// <summary>Scene-cut times (seconds) using ffmpeg's scene score.</summary>
+    public static async Task<List<double>> ScenesAsync(string path, double threshold, CancellationToken ct)
+    {
+        var (_, _, e) = await ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-nostdin", "-i", path, "-an", "-vf", $"scale=320:-2,select='gt(scene\\,{ProcessRunner.F(threshold)})',showinfo", "-f", "null", "-",
+        }, ct);
+        return ParseScenes(e);
+    }
+
+    public static List<double> ParseScenes(string stderr) =>
+        Regex.Matches(stderr, @"pts_time:\s*([\d.]+)").Select(m => double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).ToList();
+
+    /// <summary>Decodes frames at <paramref name="fps"/> from a range, scaled to fit <paramref name="maxW"/>×<paramref name="maxH"/>.</summary>
+    public static async Task<List<BgraFrame>> SampleFramesAsync(string path, int srcW, int srcH, double start, double length, double fps, int maxW, int maxH, CancellationToken ct)
+    {
+        var (w, h) = FfmpegFrameReader.FitSize(srcW, srcH, maxW, maxH);
+        var psi = ProcessRunner.Info(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-nostdin", "-ss", ProcessRunner.F(start), "-t", ProcessRunner.F(length), "-i", path,
+            "-an", "-vf", $"fps={ProcessRunner.F(fps)},scale={w}:{h}:flags=bilinear", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1",
+        });
+        using var p = Process.Start(psi)!;
+        ProcessRunner.DrainStderr(p);
+        var frames = new List<BgraFrame>();
+        var s = p.StandardOutput.BaseStream;
+        using (ct.Register(() => ProcessRunner.TryKill(p)))
+        {
+            while (true)
+            {
+                var f = new BgraFrame(w, h);
+                int read = 0;
+                while (read < f.Data.Length)
+                {
+                    int n = await s.ReadAsync(f.Data.AsMemory(read), ct);
+                    if (n == 0) break;
+                    read += n;
+                }
+                if (read < f.Data.Length) break;
+                frames.Add(f);
+            }
+            await p.WaitForExitAsync(CancellationToken.None);
+        }
+        return frames;
+    }
+
+    /// <summary>Smooth slow motion by motion-interpolating to <paramref name="factor"/>× the frame rate (new file).</summary>
+    public static Task<(int Exit, string Out, string Err)> InterpolateAsync(string input, string output, double targetFps, CancellationToken ct) =>
+        ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-y", "-i", input, "-vf", $"minterpolate=fps={ProcessRunner.F(targetFps)}:mi_mode=mci:mc_mode=aobmc:vsbmc=1",
+            "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-c:a", "copy", output,
+        }, ct);
+
+    /// <summary>High-quality upscale (Lanczos + light sharpening) to the given height (new file).</summary>
+    public static Task<(int Exit, string Out, string Err)> UpscaleAsync(string input, string output, int height, CancellationToken ct) =>
+        ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-y", "-i", input, "-vf", $"scale=-2:{height}:flags=lanczos,unsharp=5:5:0.6",
+            "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-c:a", "copy", output,
+        }, ct);
+
+    /// <summary>Denoises speech (FFT denoiser + high-pass) into a new audio file.</summary>
+    public static Task<(int Exit, string Out, string Err)> CleanVoiceAsync(string input, string output, CancellationToken ct) =>
+        ProcessRunner.RunAsync(FfmpegLocator.Ffmpeg, new[]
+        {
+            "-hide_banner", "-y", "-i", input, "-vn", "-af", "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "pcm_s16le", output,
+        }, ct);
+}
