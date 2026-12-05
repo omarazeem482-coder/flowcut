@@ -416,7 +416,9 @@ public sealed partial class MainWindow
         bgRow.Children.Add(Switch(t.Background != null, on => _session.UpdateClip(id, "Text box", c => c.Text!.Background = on ? "#B0000000" : null)));
         bgRow.Children.Add(ColorButton(t.Background ?? "#B0000000", true, v => _session.UpdateClip(id, "Box colour", c => c.Text!.Background = v)));
         p.Children.Add(Ui.Row("Box", bgRow));
-        var anim = Ui.Combo(new[] { (TextAnimator.None, "None"), (TextAnimator.Typewriter, "Typewriter"), (TextAnimator.FadeByCharacter, "Fade in by character"), (TextAnimator.FadeByWord, "Fade in by word"), (TextAnimator.SlideUpByLine, "Slide up by line") }, t.Animator);
+        var anim = Ui.Combo(new[] { (TextAnimator.None, "None"), (TextAnimator.Typewriter, "Typewriter"), (TextAnimator.FadeByCharacter, "Fade in by character"), (TextAnimator.FadeByWord, "Fade in by word"), (TextAnimator.SlideUpByLine, "Slide up by line"),
+            (TextAnimator.BounceLetters, "Letters bounce in"), (TextAnimator.PopLetters, "Letters pop in"), (TextAnimator.RotateLetters, "Letters spin in"),
+            (TextAnimator.BlurLetters, "Letters un-blur"), (TextAnimator.DropLetters, "Letters drop in"), (TextAnimator.WaveLoop, "Wave (loops)") }, t.Animator);
         anim.SelectionChanged += (_, _) => _session.UpdateClip(id, "Text animator", c => c.Text!.Animator = Ui.Selected<TextAnimator>(anim));
         p.Children.Add(Ui.Row("Animator", anim));
         p.Children.Add(Ui.Row("Reveal time (s)", Num(Flicks.ToSeconds(t.AnimatorDuration), 0.1, 30, 0.1, 1, v => _session.UpdateClip(id, "Reveal time", c => c.Text!.AnimatorDuration = Flicks.FromSeconds(v)))));

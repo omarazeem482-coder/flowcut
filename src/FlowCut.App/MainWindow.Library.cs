@@ -92,6 +92,10 @@ public sealed partial class MainWindow
         Text("Elegant", "Wedding script", c => { c.Text!.Text = "Forever"; c.Text.Size = 170; c.Text.Font = "Great Vibes"; c.Text.Bold = false; c.Text.Color = "#F5E1B8"; FadeInOut(c); });
         Text("Horror", "Dripping letters", c => { c.Text!.Text = "DON'T LOOK"; c.Text.Size = 150; c.Text.Font = "Creepster"; c.Text.Bold = false; c.Text.Color = "#D61F1F"; });
         Text("Comic", "Fun and loud", c => { c.Text!.Text = "BOOM!"; c.Text.Size = 180; c.Text.Font = "Luckiest Guy"; c.Text.Bold = false; c.Text.Color = "#FFD23F"; c.Text.OutlineWidth = 8; c.Rotation = -8; });
+        Text("Bouncy letters", "Each letter bounces in", c => { c.Text!.Text = "HELLO!"; c.Text.Size = 170; c.Text.Font = "Luckiest Guy"; c.Text.Bold = false; c.Text.Color = "#FFD23F"; c.Text.OutlineWidth = 6; c.Text.Animator = TextAnimator.BounceLetters; c.Text.AnimatorDuration = (long)(1.2 * sec); });
+        Text("Spin-in letters", "Letters twist into place", c => { c.Text!.Text = "Amazing"; c.Text.Size = 150; c.Text.Font = "Montserrat Black"; c.Text.Bold = false; c.Text.Animator = TextAnimator.RotateLetters; c.Text.AnimatorDuration = sec; });
+        Text("Focus pull", "Letters come into focus", c => { c.Text!.Text = "CINEMATIC"; c.Text.Size = 130; c.Text.Font = "Cinzel"; c.Text.Bold = false; c.Text.Animator = TextAnimator.BlurLetters; c.Text.AnimatorDuration = (long)(1.5 * sec); });
+        Text("Wavy", "Letters bob in a wave", c => { c.Text!.Text = "good vibes"; c.Text.Size = 140; c.Text.Font = "Pacifico"; c.Text.Bold = false; c.Text.Color = "#8EF6FF"; c.Text.Animator = TextAnimator.WaveLoop; });
         Text("Arabic title", "عنوان بخط لالزار", c => { c.Text!.Text = "عنوان رائع"; c.Text.Size = 150; c.Text.Font = "Lalezar"; c.Text.Bold = false; });
         p.Children.Add(g);
 

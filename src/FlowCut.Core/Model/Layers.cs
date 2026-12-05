@@ -397,7 +397,14 @@ public sealed class Mask
 // ====================================================================== text, shapes, particles
 
 public enum TextAlign { Left, Center, Right }
-public enum TextAnimator { None, Typewriter, FadeByCharacter, FadeByWord, SlideUpByLine }
+public enum TextAnimator
+{
+    None, Typewriter, FadeByCharacter, FadeByWord, SlideUpByLine,
+    // Per-letter animators (After Effects text animator style): each letter animates in after the previous one.
+    BounceLetters, PopLetters, RotateLetters, BlurLetters, DropLetters,
+    /// <summary>Letters bob up and down in a wave for the whole clip.</summary>
+    WaveLoop,
+}
 
 public sealed class TextLayer
 {

@@ -23,7 +23,9 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
 
     public BgraFrame? Render(TextLayer t, int width, int height, double scale, long localTime)
     {
-        double progress = t.Animator == TextAnimator.None ? 1 : Math.Clamp(localTime / (double)Math.Max(1, t.AnimatorDuration), 0, 1);
+        double progress = t.Animator == TextAnimator.None ? 1
+            : t.Animator == TextAnimator.WaveLoop ? Math.Round(localTime / (double)FlowCut.Core.Time.Flicks.PerSecond, 3) // seconds: it never settles
+            : Math.Clamp(localTime / (double)Math.Max(1, t.AnimatorDuration), 0, 1);
         // Static text is rendered once and reused until something changes.
         string key = $"{t.Text}|{t.Font}|{t.Size}|{t.Color}|{t.Bold}|{t.Italic}|{t.Align}|{t.OutlineWidth}|{t.OutlineColor}|{t.Shadow}|{t.Background}|{t.Animator}|{t.HighlightStart}:{t.HighlightLength}:{t.HighlightColor}|{(progress >= 1 ? 1 : Math.Round(progress, 3))}|{width}x{height}|{scale:0.###}";
         lock (_gate)
@@ -96,9 +98,13 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                     DrawLayout(ds, lt, t, scale, new Vector2(ox, oy + i * lineH + (float)((1 - e) * lineH * 0.6)), fill, (float)e);
                 }
             }
+            else if (PerLetter(t.Animator) && (t.Animator == TextAnimator.WaveLoop || progress < 1))
+            {
+                DrawLetters(ds, full, format, t, scale, new Vector2(ox, oy), fill, progress);
+            }
             else
             {
-                bool revealing = t.Animator != TextAnimator.None && progress < 1;
+                bool revealing = t.Animator != TextAnimator.None && !PerLetter(t.Animator) && progress < 1;
                 if (revealing) ApplyRevealColors(full, t, fill, progress);
                 int len = full.LineMetrics.Sum(l => l.CharacterCount);
                 if (t.HighlightLength > 0 && t.HighlightStart >= 0 && t.HighlightStart < len)
@@ -143,6 +149,68 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                 ? (i < progress * n ? 1 : 0)
                 : Math.Clamp(progress * (n + 4) - i, 0, 4) / 4; // soft fade front
             layout.SetColor(i, 1, Color.FromArgb((byte)(fill.A * u), fill.R, fill.G, fill.B));
+        }
+    }
+
+    private static bool PerLetter(TextAnimator a) => a is TextAnimator.BounceLetters or TextAnimator.PopLetters or TextAnimator.RotateLetters
+        or TextAnimator.BlurLetters or TextAnimator.DropLetters or TextAnimator.WaveLoop;
+
+    /// <summary>
+    /// Per-letter animation: every letter (or word, for joined scripts like Arabic, whose letters must stay
+    /// connected) is drawn on its own with its own offset, scale, rotation, blur and opacity.
+    /// </summary>
+    private static void DrawLetters(CanvasDrawingSession ds, CanvasTextLayout full, CanvasTextFormat format, TextLayer t, float scale, Vector2 origin, Color fill, double progress)
+    {
+        string text = t.Text.Replace("\r", "");
+        bool joined = text.Any(ch => ch >= 0x0590 && ch <= 0x08FF); // Hebrew/Arabic ranges: animate whole words
+        var units = joined
+            ? System.Text.RegularExpressions.Regex.Matches(text, @"\S+").Select(m => (m.Index, m.Length)).ToList()
+            : Enumerable.Range(0, text.Length).Where(i => !char.IsWhiteSpace(text[i]) && !char.IsLowSurrogate(text[i]))
+                .Select(i => (i, char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? 2 : 1)).ToList();
+        if (units.Count == 0) return;
+        using var unitFormat = new CanvasTextFormat
+        {
+            FontFamily = format.FontFamily, FontSize = format.FontSize, FontWeight = format.FontWeight, FontStyle = format.FontStyle,
+            WordWrapping = CanvasWordWrapping.NoWrap, HorizontalAlignment = CanvasHorizontalAlignment.Left,
+        };
+        float size = (float)(t.Size * scale);
+        int n = units.Count;
+        for (int i = 0; i < n; i++)
+        {
+            var (start, len) = units[i];
+            var regions = full.GetCharacterRegions(start, len);
+            if (regions.Length == 0) continue;
+            double x0 = regions.Min(g => g.LayoutBounds.X), y0 = regions.Min(g => g.LayoutBounds.Y);
+            double x1 = regions.Max(g => g.LayoutBounds.X + g.LayoutBounds.Width), y1 = regions.Max(g => g.LayoutBounds.Y + g.LayoutBounds.Height);
+            var r = new Windows.Foundation.Rect(x0, y0, x1 - x0, y1 - y0);
+            // Staggered: each unit takes 35% of the animation time, starting one after another.
+            double startAt = n == 1 ? 0 : i / (double)(n - 1) * 0.65;
+            double u = Math.Clamp((progress - startAt) / 0.35, 0, 1);
+            float dy = 0, sc = 1, rot = 0, blur = 0, op = 1;
+            switch (t.Animator)
+            {
+                case TextAnimator.BounceLetters: dy = (float)((1 - Animation.Ease(EasingKind.Bounce, u)) * -size * 0.9); op = (float)Math.Min(1, u * 4); break;
+                case TextAnimator.PopLetters: sc = (float)Math.Max(0, Animation.Ease(EasingKind.Overshoot, u)); op = (float)Math.Min(1, u * 3); break;
+                case TextAnimator.RotateLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); rot = (float)((1 - e) * -100); sc = (float)(0.4 + 0.6 * e); op = (float)e; break; }
+                case TextAnimator.BlurLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); blur = (float)((1 - e) * size * 0.35); op = (float)e; sc = (float)(1.25 - 0.25 * e); break; }
+                case TextAnimator.DropLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); dy = (float)((1 - e) * -size * 1.6); op = (float)e; break; }
+                case TextAnimator.WaveLoop: dy = (float)(Math.Sin(progress * 5 - i * 0.55) * size * 0.12); break;
+            }
+            if (op <= 0.003f || sc <= 0.003f) continue;
+            using var unit = new CanvasTextLayout(ds, text.Substring(start, len), unitFormat, 100000, 100000);
+            var pos = new Vector2(origin.X + (float)r.X, origin.Y + (float)r.Y);
+            var centre = pos + new Vector2((float)r.Width / 2, (float)r.Height / 2);
+            var old = ds.Transform;
+            ds.Transform = Matrix3x2.CreateTranslation(-centre) * Matrix3x2.CreateScale(sc) * Matrix3x2.CreateRotation(rot * MathF.PI / 180) * Matrix3x2.CreateTranslation(centre + new Vector2(0, dy)) * old;
+            if (blur > 0.5f)
+            {
+                using var cl = new CanvasCommandList(ds);
+                using (var cds = cl.CreateDrawingSession()) DrawLayout(cds, unit, t, scale, pos, fill, op);
+                using var fx = new GaussianBlurEffect { Source = cl, BlurAmount = blur, BorderMode = EffectBorderMode.Soft };
+                ds.DrawImage(fx);
+            }
+            else DrawLayout(ds, unit, t, scale, pos, fill, op);
+            ds.Transform = old;
         }
     }
 
