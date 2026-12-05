@@ -26,7 +26,7 @@
             </ResourceDictionary.ThemeDictionaries>
 
             <views:EmptyToCollapsedConverter x:Key="EmptyToCollapsed" />
-            <x:String x:Key="IconFont">Segoe Fluent Icons,Segoe MDL2 Assets</x:String>
+            <FontFamily x:Key="IconFont">Segoe Fluent Icons,Segoe MDL2 Assets</FontFamily>
 
             <Style x:Key="PanelStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource PanelBrush}" />

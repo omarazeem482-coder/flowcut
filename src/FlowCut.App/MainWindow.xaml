@@ -129,7 +129,7 @@
                                         <TextBlock Text="{x:Bind Badge}" FontSize="11" Foreground="White" />
                                     </Border>
                                     <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4" Padding="5,1" CornerRadius="4" Background="#B0000000"
-                                            Visibility="{x:Bind Status, Mode=OneWay, Converter={StaticResource EmptyToCollapsed}}">
+                                            Visibility="{x:Bind StatusVisibility, Mode=OneWay}">
                                         <TextBlock Text="{x:Bind Status, Mode=OneWay}" FontSize="10" Foreground="White" />
                                     </Border>
                                     <TextBlock Grid.Row="1" Text="{x:Bind Name}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="6,2" />

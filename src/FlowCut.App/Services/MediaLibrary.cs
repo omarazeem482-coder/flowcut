@@ -29,7 +29,9 @@ public sealed class MediaItem : INotifyPropertyChanged
     public BgraFrame? ThumbFrame { get; set; }
 
     private string _status = "";
-    public string Status { get => _status; set { _status = value; On(); } }
+    public string Status { get => _status; set { _status = value; On(); On(nameof(StatusVisibility)); } }
+    public Microsoft.UI.Xaml.Visibility StatusVisibility =>
+        string.IsNullOrEmpty(_status) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void On([CallerMemberName] string? n = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
