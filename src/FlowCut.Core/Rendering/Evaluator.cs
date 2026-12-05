@@ -452,7 +452,91 @@ public static class FrameEvaluator
                 Add(A());
                 if (B() is { } ir) layers.Add(ir with { RevealCircle = p * 0.75 });
                 break;
+
+            // ---- 3D transitions: the 2D layers are turned in space and seen through the default camera.
+            case TransitionType.Cube:
+            {
+                // The two shots are neighbouring faces of a cube turning about its centre (half a canvas deep).
+                double W = seq.Width, half = W / 2, sgn = dy != 0 ? 0 : (dx >= 0 ? 1 : -1);
+                bool vertical = dy != 0;
+                double ang = 90 * p, dir = vertical ? (dy > 0 ? 1 : -1) : sgn;
+                double[] Turn(double deg) => vertical
+                    ? Mat.Mul(Mat.Translate(0, seq.Height / 2.0, seq.Height / 2.0), Mat.Mul(Mat.RotX(deg), Mat.Translate(0, -seq.Height / 2.0, -seq.Height / 2.0)))
+                    : Mat.Mul(Mat.Translate(half, 0, half), Mat.Mul(Mat.RotY(deg), Mat.Translate(-half, 0, -half)));
+                var fa = Spatial(A(), Turn(-ang * dir), seq);
+                var fb = Spatial(B(), Turn((90 - ang) * dir), seq);
+                foreach (var l in new[] { fa, fb }.Where(x => x != null).OrderByDescending(x => x!.Depth)) layers.Add(With(l!, 1 - 0.25 * bump));
+                break;
+            }
+            case TransitionType.Door:
+            {
+                // The outgoing shot swings open like a door on its left edge, revealing the next one.
+                Add(B());
+                double side = dx >= 0 ? 0 : seq.Width;
+                var swing = Mat.Mul(Mat.Translate(side, 0, 0), Mat.Mul(Mat.RotY((dx >= 0 ? -1 : 1) * 100 * Animation.Ease(EasingKind.EaseIn, p)), Mat.Translate(-side, 0, 0)));
+                if (Spatial(A(), swing, seq) is { } door) layers.Add(With(door, 1 - p * 0.3));
+                break;
+            }
+            case TransitionType.CardSwap:
+            {
+                // The outgoing card slides back and away; the next one comes forward from behind.
+                double e = Animation.Ease(EasingKind.EaseInOut, p), W = seq.Width;
+                var back = Mat.Mul(Mat.Translate(-dx * W * 0.55 * bump, 0, 900 * e), Mat.Identity());
+                var front = Mat.Mul(Mat.Translate(dx * W * 0.55 * bump, 0, 900 * (1 - e)), Mat.Identity());
+                var ca = Spatial(A(), back, seq); var cb = Spatial(B(), front, seq);
+                foreach (var l in new[] { ca, cb }.Where(x => x != null).OrderByDescending(x => x!.Depth)) layers.Add(l!);
+                break;
+            }
+
+            // ---- punchy 2D transitions
+            case TransitionType.Squeeze:
+            {
+                double e = Animation.Ease(EasingKind.EaseInOut, p), s = dx >= 0 ? 1 : -1;
+                Add(A(-s * e / 2, 0, 1, 0, Math.Max(0.001, 1 - e)));
+                Add(B(s * (1 - e) / 2, 0, 1, 0, Math.Max(0.001, e)));
+                break;
+            }
+            case TransitionType.Flash:
+                Add(p < 0.5 ? A(s: 1 + 0.06 * bump) : B(s: 1 + 0.06 * bump));
+                layers.Add(Solid(0xFFFFFFFFu, Math.Pow(bump, 2.2), BlendMode.Add));
+                break;
+            case TransitionType.Morph:
+            {
+                var blur = new[] { Fx(EffectType.GaussianBlur, ("radius", 14 * bump)) };
+                if (A(s: 1 + 0.12 * p) is { } ma) layers.Add(With(ma, 1, blur));
+                if (B(s: 0.9 + 0.1 * p) is { } mb) layers.Add(With(mb, Animation.Ease(EasingKind.EaseInOut, p), blur));
+                break;
+            }
+            case TransitionType.SpinBlur:
+            {
+                double s = dx >= 0 ? 1 : -1;
+                var blur = new[] { Fx(EffectType.RadialBlur, ("amount", 0.35 * bump), ("centerX", 0.5), ("centerY", 0.5)), Fx(EffectType.GaussianBlur, ("radius", 10 * bump)) };
+                if (A(s: 1 + 0.3 * p, r: s * 120 * Animation.Ease(EasingKind.EaseIn, p)) is { } sa) layers.Add(With(sa, 1, blur));
+                if (B(s: 1.3 - 0.3 * p, r: -s * 120 * (1 - Animation.Ease(EasingKind.EaseOut, p))) is { } sb) layers.Add(With(sb, Math.Clamp(p * 2 - 0.3, 0, 1), blur));
+                break;
+            }
+            case TransitionType.ZoomPunch:
+            {
+                // Fast punch into the outgoing shot, then the next one lands with a little overshoot.
+                if (p < 0.5) { if (A(s: 1 + Animation.Ease(EasingKind.EaseIn, p * 2) * 0.6) is { } pa) layers.Add(With(pa, 1, new[] { Fx(EffectType.RadialBlur, ("amount", 0.3 * p * 2), ("centerX", 0.5), ("centerY", 0.5)) })); }
+                else if (B(s: 0.75 + 0.25 * Animation.Ease(EasingKind.Overshoot, (p - 0.5) * 2)) is { } pb) layers.Add(With(pb, 1, new[] { Fx(EffectType.RadialBlur, ("amount", 0.3 * (1 - p) * 2), ("centerX", 0.5), ("centerY", 0.5)) }));
+                break;
+            }
         }
+    }
+
+    /// <summary>
+    /// Puts a 2D layer into 3D: <paramref name="extra"/> moves/turns it in world space (pixels; Z away from the camera),
+    /// then it is projected through the default camera. Returns null when it ends up behind the camera.
+    /// </summary>
+    private static Layer? Spatial(Layer? l, double[] extra, Sequence seq)
+    {
+        if (l == null) return null;
+        var m = l.Transform;
+        var world = Mat.Mul(extra, new double[] { m.A, m.C, 0, m.Tx, m.B, m.D, 0, m.Ty, 0, 0, 1, 0, 0, 0, 0, 1 });
+        var cam = CameraState.For(new Sequence { Width = seq.Width, Height = seq.Height }, 0); // default camera: Z = 0 looks exactly 2D
+        if (cam.Project(seq, world, l.ContentW, l.ContentH, l.ContentW / 2, l.ContentH / 2) is not (Homography h, double d)) return null;
+        return l with { Projection = h, Depth = d };
     }
 }
 

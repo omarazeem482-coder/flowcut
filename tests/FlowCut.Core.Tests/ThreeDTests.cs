@@ -215,3 +215,29 @@ public class MoreEffectTests
         Assert.NotEqual(X(0.2), X(0.26));   // next step
     }
 }
+
+public class TransitionEndpointTests
+{
+    [Fact]
+    public void EveryTransition_StartsOnTheFirstShot_AndEndsOnTheSecond()
+    {
+        foreach (var type in Enum.GetValues<TransitionType>())
+        {
+            var ma = Video(4, "a.mp4"); var mb = Video(4, "b.mp4");
+            var s = Session(ma, mb);
+            s.SetCanvas(64, 36);
+            s.AddToTimeline(ma.Id);
+            var b = s.AddToTimeline(mb.Id)!;
+            s.SetTransition(b.Id, new Transition { Type = type, Duration = S(1) });
+            b = s.Sequence.Find(b.Id)!.Value.Clip;
+            var src = new SolidFrameSource(m => m.Id == ma.Id ? 0xFFFF0000u : 0xFF0000FFu);
+            var r = new FrameRenderer(src, new CpuCompositor());
+            long w0 = b.Start - S(0.5);
+            uint early = r.Render(s.Snapshot(), w0 + S(0.01), 64, 36).GetPixel(32, 18);
+            uint late = r.Render(s.Snapshot(), w0 + S(0.99), 64, 36).GetPixel(32, 18);
+            byte R(uint px) => (byte)(px >> 16); byte B(uint px) => (byte)px;
+            Assert.True(R(early) > B(early) + 60, $"{type} start {early:X8}");
+            Assert.True(B(late) > R(late) + 60, $"{type} end {late:X8}");
+        }
+    }
+}
