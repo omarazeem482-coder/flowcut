@@ -45,6 +45,22 @@ public static class ShapeRasterizer
         int y0 = Math.Max(0, (int)(cy - reach)), y1 = Math.Min(f.Height, (int)(cy + reach) + 1);
         double cr = Math.Cos(-rot), sr = Math.Sin(-rot);
         bool trimmed = t0 > 0.0001 || t1 < 0.9999;
+        // Polygons and stars: outline points on the shape's ellipse, starting at 12 o'clock.
+        (double X, double Y)[]? poly = null;
+        if (s.Type is ShapeType.Polygon or ShapeType.Star)
+        {
+            int n = Math.Clamp(s.Points, 3, 64), m = s.Type == ShapeType.Star ? n * 2 : n;
+            poly = new (double, double)[m];
+            for (int i = 0; i < m; i++)
+            {
+                double a = i * 2 * Math.PI / m, k = s.Type == ShapeType.Star && (i & 1) == 1 ? Math.Clamp(s.InnerRatio, 0.05, 1) : 1;
+                poly[i] = (Math.Sin(a) * hw * k, -Math.Cos(a) * hh * k);
+            }
+        }
+        // Gradient fill colours.
+        uint fill2 = s.Fill2 is { Length: > 0 } f2 ? FrameEvaluator.ParseColor(f2) : fill;
+        bool grad = fill2 != fill;
+        double ga = s.GradientAngle * Math.PI / 180, gdx = Math.Sin(ga), gdy = -Math.Cos(ga), gspan = Math.Max(1, Math.Abs(gdx) * hw * 2 + Math.Abs(gdy) * hh * 2);
         Parallel.For(y0, y1, y =>
         {
             var row = f.Data.AsSpan(y * f.Stride, f.Stride);
@@ -52,24 +68,45 @@ public static class ShapeRasterizer
             {
                 double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
                 double px = dx * cr - dy * sr, py = dx * sr + dy * cr;
-                double d = s.Type == ShapeType.Ellipse ? EllipseDist(px, py, hw, hh) : RoundRectDist(px, py, hw, hh, rad);
-                if (fill >> 24 != 0 && !trimmed)
+                double d = poly != null ? PolyDist(px, py, poly) : s.Type == ShapeType.Ellipse ? EllipseDist(px, py, hw, hh) : RoundRectDist(px, py, hw, hh, rad);
+                if ((fill >> 24 != 0 || fill2 >> 24 != 0) && !trimmed)
                 {
                     float a = (float)Math.Clamp(0.5 - d, 0, 1);
-                    if (a > 0) Over(row, x * 4, fill, a);
+                    if (a > 0) Over(row, x * 4, grad ? Lerp(fill, fill2, Math.Clamp((px * gdx + py * gdy) / gspan + 0.5, 0, 1)) : fill, a);
                 }
                 if (sw > 0)
                 {
                     float a = (float)Math.Clamp(sw / 2 + 0.5 - Math.Abs(d), 0, 1);
                     if (a > 0 && trimmed)
                     {
-                        double u = s.Type == ShapeType.Ellipse ? EllipseParam(px, py) : RectParam(px, py, hw, hh);
+                        double u = s.Type is ShapeType.Ellipse or ShapeType.Polygon or ShapeType.Star ? EllipseParam(px, py) : RectParam(px, py, hw, hh);
                         if (u < t0 || u > t1) a = 0;
                     }
                     if (a > 0) Over(row, x * 4, stroke, a);
                 }
             }
         });
+    }
+
+    /// <summary>Signed distance to a closed polygon (negative inside).</summary>
+    private static double PolyDist(double x, double y, (double X, double Y)[] v)
+    {
+        double d = double.MaxValue; bool inside = false;
+        for (int i = 0, j = v.Length - 1; i < v.Length; j = i++)
+        {
+            double ex = v[i].X - v[j].X, ey = v[i].Y - v[j].Y, wx = x - v[j].X, wy = y - v[j].Y;
+            double t = Math.Clamp((wx * ex + wy * ey) / Math.Max(1e-12, ex * ex + ey * ey), 0, 1);
+            double bx = wx - ex * t, by = wy - ey * t;
+            d = Math.Min(d, bx * bx + by * by);
+            if ((v[i].Y > y) != (v[j].Y > y) && x < (v[j].X - v[i].X) * (y - v[i].Y) / (v[j].Y - v[i].Y) + v[i].X) inside = !inside;
+        }
+        return inside ? -Math.Sqrt(d) : Math.Sqrt(d);
+    }
+
+    private static uint Lerp(uint a, uint b, double t)
+    {
+        uint Ch(int sh) => (uint)Math.Round(((a >> sh) & 0xFF) * (1 - t) + ((b >> sh) & 0xFF) * t) << sh;
+        return Ch(24) | Ch(16) | Ch(8) | Ch(0);
     }
 
     private static double EllipseDist(double x, double y, double a, double b)

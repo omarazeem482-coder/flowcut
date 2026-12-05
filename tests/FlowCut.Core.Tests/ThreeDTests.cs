@@ -284,3 +284,93 @@ public class CropTests
         Assert.Empty(s.Sequence.Find(c.Id)!.Value.Clip.Masks);
     }
 }
+
+public class AeEffectTests
+{
+    private static ResolvedEffect E(EffectType t, params (string, double)[] p)
+    {
+        var d = EffectCatalog.Get(t).Params.ToDictionary(x => x.Name, x => x.Default);
+        foreach (var (k, v) in p) d[k] = v;
+        return new ResolvedEffect(t, d, null);
+    }
+    private static BgraFrame Run(BgraFrame f, params ResolvedEffect[] e) => EffectEngine.Apply(f, e, 1, new Layer(), new CompositeContext(f.Width, f.Height, 0.3));
+    private static BgraFrame Pattern()
+    {
+        var f = new BgraFrame(64, 48) { IsOpaque = true };
+        for (int y = 0; y < 48; y++) for (int x = 0; x < 64; x++) { int i = y * f.Stride + x * 4; f.Data[i] = (byte)(x * 4); f.Data[i + 1] = (byte)(y * 5); f.Data[i + 2] = (byte)((x + y) * 2); f.Data[i + 3] = 255; }
+        return f;
+    }
+
+    [Fact]
+    public void EveryEffect_RunsAndKeepsTheFrameSize()
+    {
+        foreach (var info in EffectCatalog.All.Where(i => i.Type is not (EffectType.Lut or EffectType.CustomShader)))
+        {
+            var o = Run(Pattern(), E(info.Type));
+            Assert.Equal(64, o.Width); Assert.Equal(48, o.Height);
+        }
+    }
+
+    [Fact]
+    public void Effects_DoWhatTheirNamesSay()
+    {
+        var th = Run(Pattern(), E(EffectType.Threshold));
+        Assert.All(Enumerable.Range(0, 64), x => Assert.Contains(th.GetPixel(x, 20) & 0xFF, new uint[] { 0, 255 }));
+        var po = Run(Pattern(), E(EffectType.Posterize, ("levels", 2)));
+        Assert.True(Enumerable.Range(0, 64).Select(x => po.GetPixel(x, 20) & 0xFF).Distinct().Count() <= 2);
+        var off = Run(Pattern(), E(EffectType.Offset, ("shiftX", 0.5), ("shiftY", 0)));
+        Assert.Equal(Pattern().GetPixel(5, 10), off.GetPixel(37, 10));                // moved half way, wrapped
+        Assert.Equal(255, Run(Pattern(), E(EffectType.LinearWipe, ("completion", 0))).Data[3]);
+        Assert.Equal(0, Run(Pattern(), E(EffectType.LinearWipe, ("completion", 1))).Data[20 * 256 + 100 + 3]);
+        var hue = Run(Pattern(), E(EffectType.HueSaturation, ("saturation", -1)));
+        uint hp = hue.GetPixel(30, 30);
+        Assert.InRange((int)((hp >> 16) & 0xFF) - (int)(hp & 0xFF), -2, 2);           // fully desaturated
+
+        var dot = new BgraFrame(40, 40);
+        for (int y = 15; y < 25; y++) for (int x = 15; x < 25; x++) { int i = y * dot.Stride + x * 4; dot.Data[i + 2] = 255; dot.Data[i + 3] = 255; }
+        var stroked = Run(dot, E(EffectType.Stroke, ("width", 4)));
+        Assert.Equal(0xFFFFFFFFu, stroked.GetPixel(12, 20));                         // white outline outside the dot
+        Assert.Equal(0xFFFF0000u, stroked.GetPixel(20, 20));                         // the dot itself on top
+        var choked = Run(dot.Copy(), E(EffectType.MatteChoker, ("choke", 3), ("softness", 0)));
+        Assert.Equal(0, choked.Data[16 * choked.Stride + 16 * 4 + 3]);               // edge eaten away
+    }
+
+    [Fact]
+    public void Echo_AutoOrient_AndSolo()
+    {
+        var s = new FlowCut.Core.Editing.EditorSession();
+        var c = s.AddGenerated(ClipKind.Shape, 0, x =>
+        {
+            Animation.SetKey(x, Prop.X, 0, 0, 0).Easing = EasingKind.Linear;
+            Animation.SetKey(x, Prop.Y, 0, 0, 0).Easing = EasingKind.Linear;
+            Animation.SetKey(x, Prop.X, S(2), 0, 0); Animation.SetKey(x, Prop.Y, S(2), 400, 0); // straight down
+        }, S(2))!;
+        s.AddEffect(c.Id, EffectType.Echo);
+        var layers = FrameEvaluator.Evaluate(s.Sequence, _ => null, S(1));
+        Assert.Equal(5, layers.Count);                                // 4 echoes + the layer
+        Assert.True(layers[0].Opacity < layers[3].Opacity);           // older echoes are fainter
+        s.UpdateClip(c.Id, "orient", x => x.AutoOrient = true);
+        var m = FrameEvaluator.ClipLayer(s.Sequence, s.Sequence.Find(c.Id)!.Value.Clip, S(1), 0, _ => null)!.Transform;
+        Assert.Equal(0, m.A, 6); Assert.Equal(1, m.B, 6);             // rotated 90°: facing down the path
+        var other = s.AddGenerated(ClipKind.Text, 0, null, S(2))!;
+        var otherTrack = s.Sequence.Find(other.Id)!.Value.Track;
+        s.UpdateTrack(otherTrack.Id, "solo", t => t.Solo = true);
+        Assert.All(FrameEvaluator.Evaluate(s.Sequence, _ => null, S(1)), l => Assert.Equal(other.Id, l.Clip!.Id));
+    }
+}
+
+public class StarShapeTests
+{
+    [Fact]
+    public void Star_HasPointsAndHollows_GradientFills()
+    {
+        var star = new ShapeLayer { Type = ShapeType.Star, Width = 80, Height = 80, Points = 5, InnerRatio = 0.4, Fill = "#FFFFFF" };
+        var f = ShapeRasterizer.Render(star, 100, 100, 1, 0, 1);
+        Assert.True(f.GetPixel(50, 50) >> 24 > 200);      // centre
+        Assert.True(f.GetPixel(50, 13) >> 24 > 200);      // top point
+        Assert.True(f.GetPixel(64, 20) >> 24 < 30);       // hollow between the top and the next point
+        var poly = ShapeRasterizer.Render(new ShapeLayer { Type = ShapeType.Polygon, Points = 6, Width = 80, Height = 80, Fill = "#FF0000", Fill2 = "#0000FF", GradientAngle = 90 }, 100, 100, 1, 0, 1);
+        Assert.True(((poly.GetPixel(20, 50) >> 16) & 0xFF) > (poly.GetPixel(20, 50) & 0xFF));  // red on the left
+        Assert.True((poly.GetPixel(80, 50) & 0xFF) > ((poly.GetPixel(80, 50) >> 16) & 0xFF));  // blue on the right
+    }
+}

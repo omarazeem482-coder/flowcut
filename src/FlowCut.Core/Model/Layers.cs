@@ -264,6 +264,11 @@ public enum EffectType
     WaveWarp, Vignette, LensFlare, ColorCorrect, ColorWheels, Curves, HslSecondary, Lut, ChromaKey, LumaKey, Invert, Mosaic,
     DropShadow, CustomShader,
     Levels, Exposure, BlackWhite, Tint, Fill, GradientRamp, FractalNoise, TurbulentDisplace, PosterizeTime,
+    Bulge, Twirl, Ripple, Spherize, Mirror, Kaleidoscope, MotionTile, Offset,
+    RadialWipe, LinearWipe, VenetianBlinds,
+    HueSaturation, ChannelMixer, Vibrance, PhotoFilter, Posterize, Threshold,
+    FindEdges, Emboss, Stroke, Strobe, LightRays, LightSweep,
+    SpillSuppressor, MatteChoker, FourColorGradient, Checkerboard, Grid, Echo,
 }
 
 public sealed class Effect
@@ -323,6 +328,41 @@ public static class EffectCatalog
         new(EffectType.FractalNoise, "Fractal noise", "Generate", new[] { P("scale", "Scale (px)", 4, 800, 120, 1), P("complexity", "Complexity", 1, 8, 4, 1), P("contrast", "Contrast", 0.2, 4, 1.2, 0.01), P("evolution", "Evolution speed", 0, 5, 0.5, 0.01), P("amount", "Blend", 0, 1, 1, 0.01) }),
         new(EffectType.TurbulentDisplace, "Turbulent displace", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 25, 0.5), P("size", "Size (px)", 4, 600, 80, 1), P("speed", "Evolution speed", 0, 5, 0.5, 0.01) }),
         new(EffectType.PosterizeTime, "Posterize time", "Time", new[] { P("fps", "Frame rate", 1, 60, 8, 1) }),
+        // ---- Distort
+        new(EffectType.Bulge, "Bulge", "Distort", new[] { P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5), P("radius", "Radius", 0.02, 1, 0.3), P("amount", "Amount", -1, 1, 0.5) }),
+        new(EffectType.Twirl, "Twirl", "Distort", new[] { P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5), P("radius", "Radius", 0.02, 1, 0.4), P("angle", "Angle (°)", -720, 720, 180, 1) }),
+        new(EffectType.Ripple, "Ripple", "Distort", new[] { P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5), P("wavelength", "Wavelength (px)", 10, 400, 60, 1), P("amplitude", "Amplitude (px)", 0, 60, 8, 0.5), P("speed", "Speed", 0, 10, 2, 0.1) }),
+        new(EffectType.Spherize, "Spherize", "Distort", new[] { P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5), P("radius", "Radius", 0.02, 1, 0.4), P("amount", "Amount", 0, 1, 0.8) }),
+        new(EffectType.Mirror, "Mirror", "Distort", new[] { P("centerX", "Line X", 0, 1, 0.5), P("centerY", "Line Y", 0, 1, 0.5), P("angle", "Angle (°)", 0, 360, 0, 1) }),
+        new(EffectType.Kaleidoscope, "Kaleidoscope", "Distort", new[] { P("segments", "Segments", 2, 16, 6, 1), P("rotation", "Rotation (°)", 0, 360, 0, 1), P("centerX", "Centre X", 0, 1, 0.5), P("centerY", "Centre Y", 0, 1, 0.5) }),
+        new(EffectType.MotionTile, "Motion tile", "Distort", new[] { P("tilesX", "Tiles across", 1, 10, 2, 1), P("tilesY", "Tiles down", 1, 10, 2, 1), P("mirror", "Mirror edges", 0, 1, 1, 1) }),
+        new(EffectType.Offset, "Offset", "Distort", new[] { P("shiftX", "Shift X", -1, 1, 0.25), P("shiftY", "Shift Y", -1, 1, 0) }),
+        // ---- Transition effects (animate Completion)
+        new(EffectType.RadialWipe, "Radial wipe", "Transition", new[] { P("completion", "Completion", 0, 1, 0.5), P("start", "Start angle (°)", 0, 360, 0, 1), P("feather", "Feather (px)", 0, 200, 0, 1) }),
+        new(EffectType.LinearWipe, "Linear wipe", "Transition", new[] { P("completion", "Completion", 0, 1, 0.5), P("angle", "Angle (°)", 0, 360, 90, 1), P("feather", "Feather (px)", 0, 400, 0, 1) }),
+        new(EffectType.VenetianBlinds, "Venetian blinds", "Transition", new[] { P("completion", "Completion", 0, 1, 0.5), P("angle", "Direction (°)", 0, 360, 0, 1), P("width", "Width (px)", 4, 400, 40, 1), P("feather", "Feather (px)", 0, 50, 0, 0.5) }),
+        // ---- Colour
+        new(EffectType.HueSaturation, "Hue/Saturation", "Color", new[] { P("hue", "Hue (°)", -180, 180, 0, 1), P("saturation", "Saturation", -1, 1, 0), P("lightness", "Lightness", -1, 1, 0) }),
+        new(EffectType.ChannelMixer, "Channel mixer", "Color", new[] { P("rr", "Red from red", -2, 2, 1), P("rg", "Red from green", -2, 2, 0), P("rb", "Red from blue", -2, 2, 0), P("gr", "Green from red", -2, 2, 0), P("gg", "Green from green", -2, 2, 1), P("gb", "Green from blue", -2, 2, 0), P("br", "Blue from red", -2, 2, 0), P("bg", "Blue from green", -2, 2, 0), P("bb", "Blue from blue", -2, 2, 1) }),
+        new(EffectType.Vibrance, "Vibrance", "Color", new[] { P("amount", "Vibrance", -1, 1, 0.4) }),
+        new(EffectType.PhotoFilter, "Photo filter", "Color", new[] { P("r", "Red", 0, 255, 236, 1), P("g", "Green", 0, 255, 138, 1), P("b", "Blue", 0, 255, 0, 1), P("density", "Density", 0, 1, 0.25), P("preserve", "Keep brightness", 0, 1, 1, 1) }),
+        new(EffectType.Posterize, "Posterize", "Color", new[] { P("levels", "Levels", 2, 32, 6, 1) }),
+        new(EffectType.Threshold, "Threshold", "Color", new[] { P("level", "Level", 0, 255, 128, 1) }),
+        // ---- Stylize / light
+        new(EffectType.FindEdges, "Find edges", "Stylize", new[] { P("amount", "Blend", 0, 1, 1), P("invert", "Light background", 0, 1, 1, 1) }),
+        new(EffectType.Emboss, "Emboss", "Stylize", new[] { P("angle", "Angle (°)", 0, 360, 135, 1), P("relief", "Relief", 0, 10, 2, 0.1), P("amount", "Blend", 0, 1, 1) }),
+        new(EffectType.Stroke, "Stroke (outline)", "Stylize", new[] { P("width", "Width (px)", 0, 60, 6, 0.5), P("r", "Red", 0, 255, 255, 1), P("g", "Green", 0, 255, 255, 1), P("b", "Blue", 0, 255, 255, 1), P("opacity", "Opacity", 0, 1, 1) }),
+        new(EffectType.Strobe, "Strobe light", "Stylize", new[] { P("frequency", "Flashes per second", 0.1, 30, 4, 0.1), P("duty", "Flash length", 0.05, 1, 0.3), P("r", "Red", 0, 255, 255, 1), P("g", "Green", 0, 255, 255, 1), P("b", "Blue", 0, 255, 255, 1), P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.LightRays, "Light rays (shine)", "Light", new[] { P("centerX", "Source X", 0, 1, 0.5), P("centerY", "Source Y", 0, 1, 0.3), P("threshold", "Threshold", 0, 1, 0.6), P("length", "Ray length", 0, 1, 0.5), P("intensity", "Intensity", 0, 3, 1) }),
+        new(EffectType.LightSweep, "Light sweep", "Light", new[] { P("speed", "Sweeps per second", 0, 3, 0.6, 0.01), P("position", "Position (speed 0)", -0.5, 1.5, 0.5), P("width", "Width", 0.01, 0.5, 0.08), P("angle", "Angle (°)", 0, 360, 60, 1), P("intensity", "Intensity", 0, 2, 0.8) }),
+        // ---- Keying
+        new(EffectType.SpillSuppressor, "Spill suppressor", "Keying", new[] { P("green", "Green screen (1) / blue (0)", 0, 1, 1, 1), P("amount", "Amount", 0, 1, 1) }),
+        new(EffectType.MatteChoker, "Matte choker", "Keying", new[] { P("choke", "Choke (px)", -30, 30, 2, 0.5), P("softness", "Softness (px)", 0, 30, 1, 0.5) }),
+        // ---- Generate
+        new(EffectType.FourColorGradient, "4-colour gradient", "Generate", new[] { P("r1", "Top-left R", 0, 255, 255, 1), P("g1", "Top-left G", 0, 255, 80, 1), P("b1", "Top-left B", 0, 255, 120, 1), P("r2", "Top-right R", 0, 255, 80, 1), P("g2", "Top-right G", 0, 255, 160, 1), P("b2", "Top-right B", 0, 255, 255, 1), P("r3", "Bottom-right R", 0, 255, 60, 1), P("g3", "Bottom-right G", 0, 255, 230, 1), P("b3", "Bottom-right B", 0, 255, 160, 1), P("r4", "Bottom-left R", 0, 255, 255, 1), P("g4", "Bottom-left G", 0, 255, 220, 1), P("b4", "Bottom-left B", 0, 255, 60, 1), P("amount", "Blend", 0, 1, 1) }),
+        new(EffectType.Checkerboard, "Checkerboard", "Generate", new[] { P("size", "Square size (px)", 4, 400, 60, 1), P("amount", "Blend", 0, 1, 1) }),
+        new(EffectType.Grid, "Grid", "Generate", new[] { P("size", "Cell size (px)", 4, 400, 80, 1), P("width", "Line width (px)", 1, 20, 2, 0.5), P("r", "Red", 0, 255, 255, 1), P("g", "Green", 0, 255, 255, 1), P("b", "Blue", 0, 255, 255, 1), P("amount", "Opacity", 0, 1, 1) }),
+        new(EffectType.Echo, "Echo", "Time", new[] { P("delay", "Echo time (s)", 0.01, 2, 0.1, 0.01), P("count", "Echoes", 1, 12, 4, 1), P("decay", "Decay", 0, 1, 0.6) }),
         new(EffectType.CustomShader, "Custom shader", "Stylize", new[] { P("amount", "Amount", 0, 1, 1, 0.01), P("param1", "Param 1", -10, 10, 1, 0.01), P("param2", "Param 2", -10, 10, 0, 0.01) }),
         new(EffectType.DropShadow, "Drop shadow", "Stylize", new[] { P("distance", "Distance (px)", 0, 300, 14, 1), P("angle", "Angle (°)", 0, 360, 135, 1), P("softness", "Softness (px)", 0, 120, 12, 0.5), P("opacity", "Opacity", 0, 1, 0.6, 0.01) }),
         new(EffectType.Shake, "Camera shake", "Distort", new[] { P("amount", "Amount (px)", 0, 200, 20, 1), P("frequency", "Frequency (Hz)", 0.1, 30, 6, 0.1), P("rotation", "Rotation (°)", 0, 20, 1.5, 0.1) }),
@@ -434,7 +474,7 @@ public sealed class TextLayer
     public TextLayer Clone() => (TextLayer)MemberwiseClone();
 }
 
-public enum ShapeType { Rectangle, RoundedRectangle, Ellipse }
+public enum ShapeType { Rectangle, RoundedRectangle, Ellipse, Polygon, Star }
 
 public sealed class ShapeLayer
 {
@@ -443,6 +483,14 @@ public sealed class ShapeLayer
     public double Height { get; set; } = 340;
     public double CornerRadius { get; set; } = 40;
     public string? Fill { get; set; } = "#4C9AFF";
+    /// <summary>Second fill colour: when set, the fill is a linear gradient from Fill to Fill2.</summary>
+    public string? Fill2 { get; set; }
+    /// <summary>Gradient direction in degrees (0 = top to bottom… 90 = left to right).</summary>
+    public double GradientAngle { get; set; } = 90;
+    /// <summary>Polygon sides or star points.</summary>
+    public int Points { get; set; } = 5;
+    /// <summary>Star inner radius as a fraction of the outer one.</summary>
+    public double InnerRatio { get; set; } = 0.45;
     public double StrokeWidth { get; set; }
     public string StrokeColor { get; set; } = "#FFFFFF";
     /// <summary>Trim paths: only the stroke between these fractions of the outline is drawn.</summary>

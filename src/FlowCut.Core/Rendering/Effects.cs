@@ -9,7 +9,7 @@ namespace FlowCut.Core.Rendering;
 /// (or returns a new frame) and is parallel by row. Sizes are given in canvas pixels and
 /// converted with <c>srcPerSeqPx</c> so results look the same at any preview resolution.
 /// </summary>
-public static class EffectEngine
+public static partial class EffectEngine
 {
     private static void ApplyLut8(BgraFrame f, byte[] lut)
     {
@@ -188,6 +188,7 @@ public static class EffectEngine
                 case EffectType.LumaKey: LumaKey(f, e["threshold"], e["softness"], e["invert"] >= 0.5); break;
                 case EffectType.Invert: PerPixel(f, (ref float r, ref float g, ref float b) => { float a = (float)e["amount"]; r += (255 - 2 * r) * a; g += (255 - 2 * g) * a; b += (255 - 2 * b) * a; }); break;
                 case EffectType.Mosaic: Mosaic(f, Math.Max(1, (int)Math.Round(e["size"] * srcPerSeqPx))); break;
+                default: f = More(f, e, srcPerSeqPx, t); break;
             }
         }
         return f;

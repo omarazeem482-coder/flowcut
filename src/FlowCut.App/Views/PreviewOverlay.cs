@@ -119,6 +119,27 @@ public sealed partial class PreviewOverlay : UserControl
 
     public void Invalidate() => _canvas.Invalidate();
 
+    private bool _guides;
+    /// <summary>Title-safe (80%) and action-safe (90%) frames plus a rule-of-thirds grid.</summary>
+    public bool ShowGuides { get => _guides; set { _guides = value; _canvas.Invalidate(); } }
+
+    private void DrawGuides(CanvasDrawingSession ds)
+    {
+        if (!_guides || _s == null) return;
+        var (a, _) = View();
+        var col = Color.FromArgb(110, 255, 255, 255);
+        void Frame(double f) => ds.DrawRectangle((float)(a.X + a.Width * (1 - f) / 2), (float)(a.Y + a.Height * (1 - f) / 2), (float)(a.Width * f), (float)(a.Height * f), col, 1);
+        Frame(0.9); Frame(0.8);
+        for (int i = 1; i < 3; i++)
+        {
+            float x = (float)(a.X + a.Width * i / 3), y = (float)(a.Y + a.Height * i / 3);
+            ds.DrawLine(x, (float)a.Y, x, (float)(a.Y + a.Height), Color.FromArgb(70, 255, 255, 255), 1);
+            ds.DrawLine((float)a.X, y, (float)(a.X + a.Width), y, Color.FromArgb(70, 255, 255, 255), 1);
+        }
+        float cx = (float)(a.X + a.Width / 2), cy = (float)(a.Y + a.Height / 2);
+        ds.DrawLine(cx - 8, cy, cx + 8, cy, col, 1); ds.DrawLine(cx, cy - 8, cx, cy + 8, col, 1);
+    }
+
     /// <summary>The area the preview image occupies (Stretch=Uniform) and the canvas→screen scale.</summary>
     private (Rect area, double k) View()
     {
@@ -146,6 +167,7 @@ public sealed partial class PreviewOverlay : UserControl
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
+        DrawGuides(ds);
         if (_s == null || SelectedLayer(out var c) is not { } l || c == null || l.Kind == LayerKind.Adjustment) return;
         var (area, k) = View();
         var accent = Color.FromArgb(255, 96, 205, 255);

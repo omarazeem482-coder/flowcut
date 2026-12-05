@@ -154,6 +154,9 @@ public sealed partial class TimelineView : UserControl
     public TimelineTool Tool { get; private set; } = TimelineTool.Select;
     public bool Snapping { get => _snapBtn.IsChecked == true; set => _snapBtn.IsChecked = value; }
 
+    /// <summary>Raised when the user asks to save clips as a template.</summary>
+    public event Action<IReadOnlyList<Guid>>? SaveTemplateRequested;
+
     /// <summary>Raised when files from Explorer are dropped: paths, time, target track (may be null).</summary>
     public event Action<IReadOnlyList<string>, long, Guid?>? FilesDropped;
 
@@ -513,6 +516,7 @@ public sealed partial class TimelineView : UserControl
     {
         if (t.Kind == TrackKind.Video) yield return (t.Hidden ? "\uED1A" : "\uE890", t.Hidden, "hide");
         yield return (t.Muted ? "\uE74F" : "\uE767", t.Muted, "mute");
+        yield return ("\uE7C1", t.Solo, "solo"); // headphones-like marker: solo
         if (_pro) yield return (t.Locked ? "\uE72E" : "\uE785", t.Locked, "lock");
     }
 
@@ -648,6 +652,7 @@ public sealed partial class TimelineView : UserControl
                         case "hide": _s.UpdateTrack(id, "Show/hide track", tr => tr.Hidden = !tr.Hidden); break;
                         case "mute": _s.UpdateTrack(id, "Mute track", tr => tr.Muted = !tr.Muted); break;
                         case "lock": _s.UpdateTrack(id, "Lock track", tr => tr.Locked = !tr.Locked); break;
+                        case "solo": _s.UpdateTrack(id, "Solo track", tr => tr.Solo = !tr.Solo); break;
                     }
                 }
                 return;
@@ -834,6 +839,9 @@ public sealed partial class TimelineView : UserControl
             Add("Precompose everything here", () =>
                 s.Precompose(s.Sequence.Tracks.Where(x => x.Kind == TrackKind.Video).SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));
             if (clip.Kind == ClipKind.Precomp && clip.CompId is Guid cid) Add("Open precomp", () => s.OpenComp(cid));
+            Add("Save as template…", () => SaveTemplateRequested?.Invoke(new[] { clip.Id }));
+            Add("Save everything here as template…", () => SaveTemplateRequested?.Invoke(
+                s.Sequence.Tracks.SelectMany(x => x.Clips).Where(o => o.Start < clip.End && o.End > clip.Start).Select(o => o.Id).ToList()));
         }
         menu.ShowAt(_canvas, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = p });
     }

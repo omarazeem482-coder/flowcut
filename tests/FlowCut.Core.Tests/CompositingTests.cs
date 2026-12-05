@@ -292,3 +292,36 @@ public class AnimationPresetTests
             Assert.True(s.ApplyAnimation(a.Id, p.Id, p.Phase, 0.6), p.Name);
     }
 }
+
+public class TemplateTests
+{
+    [Fact]
+    public void Template_SaveAndInsert_KeepsLayoutParentsAndMedia()
+    {
+        var pic = Image();
+        var s = Session(pic);
+        var nul = s.AddGenerated(ClipKind.Null, S(1), null, S(3))!;
+        var title = s.AddGenerated(ClipKind.Text, S(1.5), c => c.Text!.Text = "Lower third", S(2))!;
+        s.SetParent(title.Id, nul.Id);
+        var logo = s.AddToTimeline(pic.Id, S(1))!;
+        var t = s.MakeTemplate(new[] { nul.Id, title.Id, logo.Id }, "My lower third");
+        long first = new[] { nul.Id, title.Id, logo.Id }.Min(id => s.Sequence.Find(id)!.Value.Clip.Start);
+        long titleOffset = s.Sequence.Find(title.Id)!.Value.Clip.Start - first;
+        var json = t.ToJson();
+
+        var s2 = new EditorSession();
+        s2.SetPlayhead(0);
+        s2.AddGenerated(ClipKind.Solid, 0, null, S(10));
+        s2.SetPlayhead(S(5));
+        var made = s2.InsertTemplate(FlowCut.Core.Persistence.ClipTemplate.FromJson(json));
+        Assert.Equal(3, made.Count);
+        var mt = made.Single(c => c.Kind == ClipKind.Text);
+        var mn = made.Single(c => c.Kind == ClipKind.Null);
+        Assert.Equal(S(5) + titleOffset, mt.Start);     // same spacing, at the playhead
+        Assert.Equal(mn.Id, mt.ParentId);               // parent link points at the new null
+        Assert.Single(s2.Project.Media);                // the picture came along
+        Assert.Equal(s2.Project.Media[0].Id, made.Single(c => c.Kind == ClipKind.Media).MediaId);
+        s2.InsertTemplate(FlowCut.Core.Persistence.ClipTemplate.FromJson(json));
+        Assert.Single(s2.Project.Media);                // inserting again reuses the same media
+    }
+}

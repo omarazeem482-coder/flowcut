@@ -227,6 +227,26 @@ public sealed partial class MainWindow
 
     private void BuildElementsLibrary(StackPanel p)
     {
+        // ---- the user's own templates
+        var files = Directory.Exists(Path.Combine(AppPaths.Root, "Templates")) ? Directory.GetFiles(Path.Combine(AppPaths.Root, "Templates"), "*" + FlowCut.Core.Persistence.ClipTemplate.Extension) : Array.Empty<string>();
+        p.Children.Add(Ui.Header("My templates"));
+        if (files.Length == 0) p.Children.Add(Note("Right-click clips on the timeline › Save as template… to reuse titles, lower thirds and intros."));
+        else
+        {
+            var tg = TileGrid();
+            foreach (var file in files.OrderBy(f => f))
+            {
+                var path = file;
+                AddTile(tg, Path.GetFileNameWithoutExtension(path), "Insert at the playhead", () =>
+                {
+                    try { _session.InsertTemplate(FlowCut.Core.Persistence.ClipTemplate.FromJson(File.ReadAllText(path))); }
+                    catch (Exception ex) { ShowMessage("Template", "This template couldn't be read: " + ex.Message); }
+                });
+            }
+            p.Children.Add(tg);
+            p.Children.Add(ToolButton("Open templates folder", () => System.Diagnostics.Process.Start("explorer.exe", Path.Combine(AppPaths.Root, "Templates"))));
+        }
+
         p.Children.Add(Ui.Header("Stickers"));
         p.Children.Add(Note("Click to drop a sticker at the playhead. It pops in; drag it on the preview."));
         var stickers = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 52, ItemHeight = 52 };
@@ -263,6 +283,10 @@ public sealed partial class MainWindow
         var shapes = TileGrid();
         void Shape(string title, string sub, Action<Clip> init) => AddTile(shapes, title, sub, () => _session.AddGenerated(ClipKind.Shape, null, c => { init(c); c.Name = title; }));
         Shape("Rectangle", "Solid box", c => { c.Shape!.Type = ShapeType.Rectangle; });
+        Shape("Star", "Five points", c => { c.Shape!.Type = ShapeType.Star; c.Shape.Width = c.Shape.Height = 420; c.Shape.Fill = "#FFD23F"; });
+        Shape("Burst", "Starburst badge", c => { c.Shape!.Type = ShapeType.Star; c.Shape.Points = 16; c.Shape.InnerRatio = 0.75; c.Shape.Width = c.Shape.Height = 400; c.Shape.Fill = "#FF4D8D"; c.Shape.Fill2 = "#FFB03D"; });
+        Shape("Hexagon", "Six sides", c => { c.Shape!.Type = ShapeType.Polygon; c.Shape.Points = 6; c.Shape.Width = c.Shape.Height = 400; c.Shape.Fill = "#3DDC84"; });
+        Shape("Gradient bar", "Two-colour fill", c => { c.Shape!.Type = ShapeType.RoundedRectangle; c.Shape.Width = 900; c.Shape.Height = 140; c.Shape.Fill = "#6A5CFF"; c.Shape.Fill2 = "#00D4FF"; });
         Shape("Rounded box", "Soft corners", c => { c.Shape!.Type = ShapeType.RoundedRectangle; });
         Shape("Circle", "Filled ellipse", c => { c.Shape!.Type = ShapeType.Ellipse; c.Shape.Width = c.Shape.Height = 400; c.Shape.Fill = "#FFC83D"; });
         Shape("Draw-on ring", "Stroke that draws itself", c =>

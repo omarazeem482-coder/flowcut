@@ -652,6 +652,61 @@ public sealed class EditorSession
         return true;
     }, "crop:" + clipId);
 
+    /// <summary>Saves the given clips (with their media) as a template.</summary>
+    public Persistence.ClipTemplate MakeTemplate(IEnumerable<Guid> clipIds, string name)
+    {
+        var found = clipIds.Select(id => Sequence.Find(id)).Where(f => f != null).Select(f => f!.Value).ToList();
+        var t = new Persistence.ClipTemplate { Name = name };
+        if (found.Count == 0) return t;
+        long start = found.Min(f => f.Clip.Start);
+        var rows = found.Select(f => Sequence.Tracks.IndexOf(f.Track)).Distinct().OrderBy(x => x).ToList();
+        foreach (var (tr, c) in found)
+        {
+            var cc = c.Clone();
+            cc.Start -= start;
+            t.Clips.Add(new Persistence.TemplateClip { Row = rows.IndexOf(Sequence.Tracks.IndexOf(tr)), Clip = cc });
+        }
+        t.Media = found.Where(f => !f.Clip.IsGenerated).Select(f => Project.FindMedia(f.Clip.MediaId)).Where(m => m != null).Select(m => m!.Clone()).DistinctBy(m => m.Id).ToList();
+        return t;
+    }
+
+    /// <summary>Inserts a template at the playhead on free tracks (one undo step). Returns the new clips.</summary>
+    public List<Clip> InsertTemplate(Persistence.ClipTemplate t)
+    {
+        var made = new List<Clip>();
+        // Media: reuse what's already in the project (same file), otherwise add it.
+        var mediaMap = new Dictionary<Guid, Guid>();
+        foreach (var m in t.Media)
+        {
+            var have = Project.Media.FirstOrDefault(x => string.Equals(x.Path, m.Path, StringComparison.OrdinalIgnoreCase));
+            if (have == null) { have = m.Clone(); have.Id = Guid.NewGuid(); AddMedia(have); }
+            mediaMap[m.Id] = have.Id;
+        }
+        Execute("Insert " + t.Name, (ed, seq) =>
+        {
+            long at = seq.Rate.Snap(Playhead);
+            var ids = t.Clips.ToDictionary(x => x.Clip.Id, _ => Guid.NewGuid());
+            foreach (var row in t.Clips.GroupBy(x => x.Row).OrderBy(g => g.Key))
+            {
+                var clips = row.Select(x => x.Clip).ToList();
+                long lo = at + clips.Min(c => c.Start), hi = at + clips.Max(c => c.End);
+                var kind = clips.Any(c => !c.IsGenerated && t.Media.FirstOrDefault(m => m.Id == c.MediaId)?.Kind == MediaKind.Audio) ? TrackKind.Audio : TrackKind.Video;
+                var track = ed.FindOrCreateFreeTrack(kind, lo, hi, skipMain: true);
+                foreach (var src in clips.OrderBy(c => c.Start))
+                {
+                    var c = src.Clone();
+                    c.Id = ids[src.Id];
+                    c.Start = at + src.Start;
+                    if (!c.IsGenerated && mediaMap.TryGetValue(c.MediaId, out var mid)) c.MediaId = mid;
+                    if (c.ParentId is Guid p) c.ParentId = ids.TryGetValue(p, out var np) ? np : null;
+                    if (ed.Insert(track, c, ripple: false)) made.Add(c);
+                }
+            }
+            return made.Count > 0;
+        });
+        return made;
+    }
+
     /// <summary>Applies a one-click filter (look) to a clip, replacing its previous filter; null removes it.</summary>
     public bool ApplyFilter(Guid clipId, string? filterId) => Execute(filterId == null ? "Remove filter" : "Filter: " + filterId, (_, seq) =>
     {

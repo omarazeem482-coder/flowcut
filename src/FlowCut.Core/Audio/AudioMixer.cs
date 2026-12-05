@@ -20,9 +20,10 @@ public static class AudioMixer
     /// <summary>Clips that contribute sound: audio clips, plus video clips whose media has audio.</summary>
     public static IEnumerable<(Track Track, Clip Clip, MediaAsset Media)> AudibleClips(Sequence seq, Func<Guid, MediaAsset?> media)
     {
+        bool solo = seq.Tracks.Any(tr => tr.Solo);
         foreach (var t in seq.Tracks)
         {
-            if (t.Muted) continue;
+            if (t.Muted || (solo && !t.Solo)) continue;
             foreach (var c in t.Clips)
             {
                 if (c.IsGenerated) continue;

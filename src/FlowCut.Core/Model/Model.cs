@@ -124,6 +124,8 @@ public sealed class Clip
     public MatteMode Matte { get; set; }
     /// <summary>Place the layer in 3D space (Z position, X/Y rotation, seen through the camera).</summary>
     public bool Is3D { get; set; }
+    /// <summary>Auto-orient: the layer turns to face the direction it is moving (like a car along a path).</summary>
+    public bool AutoOrient { get; set; }
     /// <summary>Motion blur: the layer smears along its movement (like After Effects' switch).</summary>
     public bool MotionBlur { get; set; }
     /// <summary>Stretch the layer's four corners to the pin points (screens, signs, walls — set by planar tracking).</summary>
@@ -168,6 +170,8 @@ public sealed class Track
     public TrackKind Kind { get; set; }
     public string Name { get; set; } = "";
     public bool Muted { get; set; }
+    /// <summary>Solo: while any track is soloed, only soloed tracks are seen and heard.</summary>
+    public bool Solo { get; set; }
     public bool Hidden { get; set; }
     public bool Locked { get; set; }
     public List<Clip> Clips { get; set; } = new();

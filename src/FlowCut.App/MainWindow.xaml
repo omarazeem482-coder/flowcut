@@ -59,6 +59,7 @@
                 <MenuBarItem Title="View">
                     <ToggleMenuFlyoutItem x:Name="ProModeItem" Text="Pro mode" Click="ProMode_Click" />
                     <ToggleMenuFlyoutItem x:Name="GpuPreviewItem" Text="Use graphics card for preview" Click="GpuPreview_Click" />
+                    <ToggleMenuFlyoutItem x:Name="GuidesItem" Text="Safe areas and grid" Click="GuidesToggle_Click" />
                     <MenuFlyoutSubItem Text="Theme">
                         <RadioMenuFlyoutItem x:Name="ThemeSystem" Text="Use Windows setting" GroupName="theme" Click="Theme_Click" Tag="System" />
                         <RadioMenuFlyoutItem x:Name="ThemeLight" Text="Light" GroupName="theme" Click="Theme_Click" Tag="Light" />

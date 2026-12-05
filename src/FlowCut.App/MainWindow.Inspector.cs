@@ -318,6 +318,7 @@ public sealed partial class MainWindow
             matte.SelectionChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Track matte", c => c.Matte = Ui.Selected<MatteMode>(matte)));
             p.Children.Add(Ui.Row("Track matte", matte));
             p.Children.Add(Ui.Row("Motion blur", Switch(clip.MotionBlur, on => _session.UpdateClip(id, "Motion blur", c => c.MotionBlur = on))));
+            p.Children.Add(Ui.Row("Auto-orient", Switch(clip.AutoOrient, on => _session.UpdateClip(id, "Auto-orient", c => c.AutoOrient = on))));
 
             if (!clip.IsGenerated) BuildSpeedSection(p, clip);
             BuildEffectsSection(p, clip);
@@ -448,16 +449,29 @@ public sealed partial class MainWindow
     {
         var id = clip.Id; var s = clip.Shape!;
         p.Children.Add(Ui.Header("Shape"));
-        var type = Ui.Combo(new[] { (ShapeType.Rectangle, "Rectangle"), (ShapeType.RoundedRectangle, "Rounded rectangle"), (ShapeType.Ellipse, "Ellipse") }, s.Type);
+        var type = Ui.Combo(new[] { (ShapeType.Rectangle, "Rectangle"), (ShapeType.RoundedRectangle, "Rounded rectangle"), (ShapeType.Ellipse, "Ellipse"), (ShapeType.Polygon, "Polygon"), (ShapeType.Star, "Star") }, s.Type);
         type.SelectionChanged += (_, _) => _session.UpdateClip(id, "Shape type", c => c.Shape!.Type = Ui.Selected<ShapeType>(type));
         p.Children.Add(Ui.Row("Type", type));
         p.Children.Add(Ui.Row("Width", Num(s.Width, 1, 8000, 2, 0, v => _session.UpdateClip(id, "Shape width", c => c.Shape!.Width = v))));
         p.Children.Add(Ui.Row("Height", Num(s.Height, 1, 8000, 2, 0, v => _session.UpdateClip(id, "Shape height", c => c.Shape!.Height = v))));
         if (s.Type == ShapeType.RoundedRectangle) p.Children.Add(Ui.Row("Corners", Num(s.CornerRadius, 0, 2000, 1, 0, v => _session.UpdateClip(id, "Corners", c => c.Shape!.CornerRadius = v))));
+        if (s.Type is ShapeType.Polygon or ShapeType.Star)
+            p.Children.Add(Ui.Row(s.Type == ShapeType.Star ? "Points" : "Sides", Num(s.Points, 3, 64, 1, 0, v => _session.UpdateClip(id, "Points", c => c.Shape!.Points = (int)v))));
+        if (s.Type == ShapeType.Star)
+            p.Children.Add(Ui.Row("Inner size %", Num(s.InnerRatio * 100, 5, 100, 1, 0, v => _session.UpdateClip(id, "Star inner size", c => c.Shape!.InnerRatio = v / 100))));
         var fillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         fillRow.Children.Add(Switch(s.Fill != null, on => _session.UpdateClip(id, "Fill", c => c.Shape!.Fill = on ? "#4C9AFF" : null)));
         fillRow.Children.Add(ColorButton(s.Fill ?? "#4C9AFF", true, v => _session.UpdateClip(id, "Fill colour", c => c.Shape!.Fill = v)));
         p.Children.Add(Ui.Row("Fill", fillRow));
+        var gradRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        gradRow.Children.Add(Switch(s.Fill2 != null, on => _session.UpdateClip(id, "Gradient", c => c.Shape!.Fill2 = on ? "#FF4D8D" : null)));
+        if (s.Fill2 != null)
+        {
+            gradRow.Children.Add(ColorButton(s.Fill2, true, v => _session.UpdateClip(id, "Gradient colour", c => c.Shape!.Fill2 = v)));
+            p.Children.Add(Ui.Row("Gradient", gradRow));
+            p.Children.Add(Ui.Row("Gradient angle", Num(s.GradientAngle, 0, 360, 5, 0, v => _session.UpdateClip(id, "Gradient angle", c => c.Shape!.GradientAngle = v))));
+        }
+        else p.Children.Add(Ui.Row("Gradient", gradRow));
         p.Children.Add(Ui.Row("Stroke", Num(s.StrokeWidth, 0, 200, 0.5, 1, v => _session.UpdateClip(id, "Stroke width", c => c.Shape!.StrokeWidth = v))));
         p.Children.Add(Ui.Row("Stroke colour", ColorButton(s.StrokeColor, false, v => _session.UpdateClip(id, "Stroke colour", c => c.Shape!.StrokeColor = v))));
         p.Children.Add(AnimRow(clip, Prop.TrimStart, "Trim start %", 100, 0, 100, 1, 0, slider: true));

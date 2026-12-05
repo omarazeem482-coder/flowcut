@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         Graph.Attach(_session);
         Overlay.Attach(_session);
         Timeline.RamRanges = () => _player.RamRanges;
+        Timeline.SaveTemplateRequested += async ids => await SaveTemplateAsync(ids);
         _player.RamChanged += () => DispatcherQueue.TryEnqueue(Timeline.Invalidate);
         Overlay.EmptyClick += () => _player.TogglePlay();
         Timeline.Snapping = _settings.Snapping;
@@ -153,6 +154,8 @@ public sealed partial class MainWindow : Window
         ProModeSwitch.IsOn = pro;
         ProModeItem.IsChecked = pro;
         GpuPreviewItem.IsChecked = _settings.GpuPreview;
+        GuidesItem.IsChecked = _settings.ShowGuides;
+        Overlay.ShowGuides = _settings.ShowGuides;
         _player.Gpu.Enabled = _settings.GpuPreview;
         Timeline.ProMode = pro;
         HistoryTab.Visibility = pro ? Visibility.Visible : Visibility.Collapsed;
@@ -580,6 +583,30 @@ public sealed partial class MainWindow : Window
             });
         }
         catch (Exception ex) { ShowMessage("Save frame", ex.Message); }
+    }
+
+    private static string TemplatesDir => Directory.CreateDirectory(Path.Combine(AppPaths.Root, "Templates")).FullName;
+
+    private async Task SaveTemplateAsync(IReadOnlyList<Guid> ids)
+    {
+        var name = new TextBox { PlaceholderText = "e.g. My lower third", Text = _session.Sequence.Find(ids[0])?.Clip.Name ?? "" };
+        var d = new ContentDialog
+        {
+            Title = "Save as template", Content = name, PrimaryButtonText = "Save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme,
+        };
+        if (await d.ShowAsync() != ContentDialogResult.Primary || name.Text.Trim().Length == 0) return;
+        var clean = string.Concat(name.Text.Trim().Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        var t = _session.MakeTemplate(ids, name.Text.Trim());
+        await File.WriteAllTextAsync(Path.Combine(TemplatesDir, clean + FlowCut.Core.Persistence.ClipTemplate.Extension), t.ToJson());
+        ShowMessage("Template saved", $"\"{t.Name}\" is in Elements › My templates.");
+    }
+
+    private void GuidesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ShowGuides = GuidesItem.IsChecked;
+        _settings.Save();
+        Overlay.ShowGuides = _settings.ShowGuides;
     }
 
     private CancellationTokenSource? _ramCts;

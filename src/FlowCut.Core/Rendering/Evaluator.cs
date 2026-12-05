@@ -107,10 +107,11 @@ public static class FrameEvaluator
         Expressions.CurrentSequence = seq; // for layer("Name") links in expressions
         try
         {
+            bool solo = seq.Tracks.Any(tr => tr.Solo);
             foreach (var track in seq.VideoTracks)
             {
                 int index = ti++;
-                if (track.Hidden) continue;
+                if (track.Hidden || (solo && !track.Solo)) continue;
                 EvaluateTrack(seq, track, index, media, t, layers);
             }
         }
@@ -176,6 +177,18 @@ public static class FrameEvaluator
         }
         var c = track.ClipAt(t);
         if (c == null) return;
+        // Echo: fading copies of the layer from a moment ago, drawn underneath it.
+        if (c.Effects.FirstOrDefault(e => e.Enabled && e.Type == EffectType.Echo) is { } echo)
+        {
+            double delay = echo.Params.GetValueOrDefault("delay", 0.1), decay = echo.Params.GetValueOrDefault("decay", 0.6);
+            int count = (int)Math.Clamp(echo.Params.GetValueOrDefault("count", 4), 1, 12);
+            for (int i = count; i >= 1; i--)
+            {
+                long te = t - Flicks.FromSeconds(delay * i);
+                if (te < c.Start) continue;
+                if (ClipLayer(seq, c, te, index, media) is { } ghost) layers.Add(With(ghost, Math.Pow(decay, i)));
+            }
+        }
         var l = ClipLayer(seq, c, t, index, media);
         if (l != null) layers.Add(l);
     }
@@ -230,6 +243,14 @@ public static class FrameEvaluator
         double rot = Animation.Value(c, Prop.Rotation, lt) + extraRot;
         double opacity = Math.Clamp(Animation.Value(c, Prop.Opacity, lt), 0, 1);
         double ax = Animation.Value(c, Prop.AnchorX, lt), ay = Animation.Value(c, Prop.AnchorY, lt);
+        if (c.AutoOrient)
+        {
+            // Face the direction of travel: the angle of the motion path at this moment.
+            long h = Flicks.PerSecond / 60;
+            long a0 = Math.Max(0, lt - h), a1 = Math.Min(Math.Max(0, c.Duration - 1), lt + h);
+            double vx = Animation.Value(c, Prop.X, a1) - Animation.Value(c, Prop.X, a0), vy = Animation.Value(c, Prop.Y, a1) - Animation.Value(c, Prop.Y, a0);
+            if (vx * vx + vy * vy > 1e-6) rot += Math.Atan2(vy, vx) * 180 / Math.PI;
+        }
 
         var effects = new List<ResolvedEffect>();
         ResolvedEffect? shadow = null;

@@ -48,6 +48,7 @@ public sealed class AppSettings
     public string? DownloadQuality { get; set; }
     public string? CutoutModel { get; set; }
     public bool GpuPreview { get; set; } = true;
+    public bool ShowGuides { get; set; }
     public List<string> RecentProjects { get; set; } = new();
 
     public static AppSettings Load()
