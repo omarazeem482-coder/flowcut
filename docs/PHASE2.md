@@ -21,5 +21,5 @@
 ## Known limitations
 
 * Compositing still runs on the CPU (`CpuCompositor`). Preview is real-time at ½ and ¼ resolution for typical 1080p edits; heavy effect stacks or 4K need the planned Direct3D 11 compositor.
-* Audio of speed-ramped clips is silent in preview and export; reversed audio is silent in preview (exported correctly).
+* ~~Speed-ramped and reversed audio silent~~ — fixed after Phase 3: both play in preview and export.
 * Bezier (pen-drawn) masks, nested sequences, scopes, EQ/compressor and MSIX packaging are not done yet.

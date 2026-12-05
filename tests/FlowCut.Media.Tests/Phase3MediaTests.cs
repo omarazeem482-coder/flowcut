@@ -116,3 +116,29 @@ public class Phase3MediaTests
         Assert.True(frames[^1].Data[0] > 200);  // blue last
     }
 }
+
+public class RampAudioExportTests
+{
+    [FfmpegFact]
+    public async Task SpeedRampedClip_HasSoundInExport()
+    {
+        var red = await Fixtures.Probe("red.mp4");
+        var s = new FlowCut.Core.Editing.EditorSession();
+        s.SetCanvas(160, 90);
+        s.AddMedia(red);
+        var c = s.AddToTimeline(red.Id)!;
+        s.SetSpeedRamp(c.Id, "Hero");
+        var outPath = Path.Combine(Path.GetTempPath(), $"flowcut-ramp-{Guid.NewGuid():N}.mp4");
+        var settings = new FlowCut.Core.Export.ExportSettings { Width = 160, Height = 90, Rate = FlowCut.Core.Time.FrameRate.Fps30, Codec = FlowCut.Core.Export.VideoCodec.H264, VideoMbps = 1, AudioKbps = 96, OutputPath = outPath, Encoder = FlowCut.Core.Export.EncoderPreference.Software };
+        using (var src = new FfmpegFrameReader { HardwareDecode = false })
+        using (var sink = await FfmpegEncoderSink.CreateAsync(settings))
+        using (var audio = new FfmpegAudioReader())
+            await FlowCut.Core.Export.ExportJob.RunAsync(s.Snapshot(), settings, src, new FlowCut.Core.Rendering.CpuCompositor(), sink, null, CancellationToken.None, null, audio);
+        var info = await new FfprobeMediaProbe().ProbeAsync(outPath);
+        Assert.True(info.HasAudio);
+        var buf = new float[4800 * 2];
+        using (var ar = new FfmpegAudioReader()) ar.Read(info, Guid.NewGuid(), FlowCut.Core.Time.Flicks.FromSeconds(0.3), buf, 4800);
+        Assert.True(buf.Max(Math.Abs) > 0.05, $"level {buf.Max(Math.Abs)}");
+        Fixtures.Delete(outPath);
+    }
+}

@@ -142,7 +142,7 @@ public static class ExportDialog
         var progress = new Progress<ExportProgress>(p =>
         {
             bar.Value = p.Fraction;
-            status.Text = p.Stage == "Finishing" ? "Finishing file…" :
+            status.Text = p.Stage == "Finishing" ? "Finishing file…" : p.Stage == "Preparing audio" ? "Preparing sound for speed ramps…" :
                 $"Frame {p.Frame:N0} of {p.TotalFrames:N0}  ·  {p.FramesPerSecond / settings.Rate.Value:0.0}× real time  ·  {Timecode.Short(Flicks.FromSeconds(p.Remaining.TotalSeconds))} left";
         });
         var started = DateTime.Now;
@@ -150,7 +150,8 @@ public static class ExportDialog
         {
             using var reader = new FfmpegFrameReader();
             using var sink = new FfmpegEncoderSink(pick.Name);
-            await ExportJob.RunAsync(snap, settings, reader, new CpuCompositor(), sink, progress, cts.Token, text);
+            using var audio = new FfmpegAudioReader();
+            await ExportJob.RunAsync(snap, settings, reader, new CpuCompositor(), sink, progress, cts.Token, text, audio);
         });
         _ = dlg.ShowAsync();
         Exception? error = null;

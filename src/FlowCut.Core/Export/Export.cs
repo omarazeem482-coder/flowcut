@@ -120,12 +120,21 @@ public sealed class AudioMixPlan
     public List<AudioMixEntry> Entries { get; } = new();
     public long Duration { get; init; }
 
-    public static AudioMixPlan Build(RenderSnapshot snap)
+    /// <param name="prerender">
+    /// Renders a speed-ramped clip's sound to a file at timeline rate (FFmpeg's atempo can't follow a curve).
+    /// Without it, ramped clips are left out of the mix.
+    /// </param>
+    public static AudioMixPlan Build(RenderSnapshot snap, Func<Clip, MediaAsset, string?>? prerender = null)
     {
         var plan = new AudioMixPlan { Duration = snap.Sequence.Duration };
         foreach (var (_, c, m) in AudioMixer.AudibleClips(snap.Sequence, snap.FindMedia))
         {
-            if (Animation.IsAnimated(c, Prop.Speed)) continue; // speed-ramped clips are silent (atempo can't follow a curve)
+            string? baked = null;
+            if (Animation.IsAnimated(c, Prop.Speed))
+            {
+                baked = prerender?.Invoke(c, m);
+                if (baked == null) continue;
+            }
             List<(double, double)>? curve = null;
             if (Animation.IsAnimated(c, Prop.Volume))
             {
@@ -137,8 +146,9 @@ public sealed class AudioMixPlan
                     curve.Add((Flicks.ToSeconds(lt), Animation.Value(c, Prop.Volume, lt)));
                 }
             }
-            plan.Entries.Add(new AudioMixEntry(m.Path, c.SourceIn, c.SourceLength, c.Start, c.Duration, c.Speed, c.Volume, c.FadeIn, c.FadeOut)
-            { Reverse = c.Reverse, VolumeCurve = curve });
+            plan.Entries.Add(baked != null
+                ? new AudioMixEntry(baked, 0, c.Duration, c.Start, c.Duration, 1, c.Volume, c.FadeIn, c.FadeOut) { VolumeCurve = curve }
+                : new AudioMixEntry(m.Path, c.SourceIn, c.SourceLength, c.Start, c.Duration, c.Speed, c.Volume, c.FadeIn, c.FadeOut) { Reverse = c.Reverse, VolumeCurve = curve });
         }
         return plan;
     }
@@ -157,7 +167,7 @@ public readonly record struct ExportProgress(long Frame, long TotalFrames, doubl
 public static class ExportJob
 {
     public static async Task RunAsync(RenderSnapshot snap, ExportSettings s, IFrameSource source, ICompositor compositor,
-        IFrameSink sink, IProgress<ExportProgress>? progress, CancellationToken ct, ITextRasterizer? text = null)
+        IFrameSink sink, IProgress<ExportProgress>? progress, CancellationToken ct, ITextRasterizer? text = null, IAudioSource? audio = null)
     {
         long dur = snap.Sequence.Duration;
         if (dur <= 0) throw new InvalidOperationException("The timeline is empty.");
@@ -168,7 +178,34 @@ public static class ExportJob
         var ready = Channel.CreateBounded<BgraFrame>(3);
         var sw = Stopwatch.StartNew();
 
-        sink.Begin(s, AudioMixPlan.Build(snap));
+        var temps = new List<string>();
+        AudioMixPlan plan;
+        if (audio != null && CodecInfo.HasAudio(s.Codec))
+        {
+            progress?.Report(new ExportProgress(0, total, 0, TimeSpan.Zero, TimeSpan.Zero, "Preparing audio"));
+            plan = AudioMixPlan.Build(snap, (c, m) =>
+            {
+                var path = Path.Combine(Path.GetTempPath(), $"flowcut-ramp-{c.Id:N}-{Guid.NewGuid():N}.wav");
+                AudioMixer.RenderClipToWav(c, m, audio, path, ct);
+                temps.Add(path);
+                return path;
+            });
+        }
+        else plan = AudioMixPlan.Build(snap);
+        try
+        {
+            await RunCoreAsync(snap, s, source, sink, progress, ct, renderer, pool, ready, sw, total, plan);
+        }
+        finally
+        {
+            foreach (var t in temps) for (int i = 0; i < 20; i++) { try { File.Delete(t); break; } catch (IOException) { await Task.Delay(100, CancellationToken.None); } }
+        }
+    }
+
+    private static async Task RunCoreAsync(RenderSnapshot snap, ExportSettings s, IFrameSource source, IFrameSink sink, IProgress<ExportProgress>? progress, CancellationToken ct,
+        FrameRenderer renderer, Channel<BgraFrame> pool, Channel<BgraFrame> ready, Stopwatch sw, long total, AudioMixPlan plan)
+    {
+        sink.Begin(s, plan);
         try
         {
             var writer = Task.Run(async () =>

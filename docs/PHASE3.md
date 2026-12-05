@@ -30,7 +30,7 @@ Engine code is in `src/FlowCut.Core/Analysis` (pure, unit-tested) and `src/FlowC
 * **AI background removal and AI upscaling** (ONNX models) are not included; Upscale is a high-quality classic filter. Chroma key and masks cover green-screen work.
 * **Tracking** is point tracking (position). Planar/corner-pin and 3D camera tracking are not done.
 * Captions and tracking need clips playing forward at a steady speed.
-* Same Phase 2 limits apply: CPU compositing; ramped-speed audio is silent.
+* Same Phase 2 limits apply: CPU compositing.
 
 ## What's next
 
