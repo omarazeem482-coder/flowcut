@@ -803,15 +803,20 @@ public sealed partial class MainWindow
     {
         var id = clip.Id;
         p.Children.Add(Ui.Header("Masks"));
-        var adds = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var rect = new Button { Content = "Add rectangle" };
-        rect.Click += (_, _) => _session.AddMask(id, MaskShape.Rectangle);
-        var ell = new Button { Content = "Add ellipse" };
-        ell.Click += (_, _) => _session.AddMask(id, MaskShape.Ellipse);
-        var pen = new Button { Content = "Draw with pen" };
+        var adds = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 92, ItemHeight = 32 };
+        foreach (var (shape, label) in new[] {
+            (MaskShape.Rectangle, "▭ Rectangle"), (MaskShape.Ellipse, "◯ Circle"), (MaskShape.Triangle, "△ Triangle"),
+            (MaskShape.Diamond, "◇ Diamond"), (MaskShape.Heart, "♥ Heart"), (MaskShape.Star, "★ Star") })
+        {
+            var b = new Button { Content = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4) };
+            var sh = shape;
+            b.Click += (_, _) => _session.AddMask(id, sh);
+            adds.Children.Add(b);
+        }
+        var pen = new Button { Content = "✎ Pen", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4) };
         ToolTipService.SetToolTip(pen, "Click points on the preview; drag for curves; click the first point or press Enter to close.");
         pen.Click += (_, _) => { Overlay.StartPen(id); Overlay.Focus(FocusState.Programmatic); };
-        adds.Children.Add(rect); adds.Children.Add(ell); adds.Children.Add(pen);
+        adds.Children.Add(pen);
         p.Children.Add(adds);
         foreach (var m in clip.Masks.Where(m => !m.IsCrop))
         {
@@ -839,7 +844,7 @@ public sealed partial class MainWindow
             var remove = new Button { Content = "Remove mask" };
             remove.Click += (_, _) => _session.RemoveMask(id, mid);
             body.Children.Add(remove);
-            p.Children.Add(new Expander { Header = m.Shape switch { MaskShape.Ellipse => "Ellipse mask", MaskShape.Path => "Pen mask", _ => "Rectangle mask" }, Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
+            p.Children.Add(new Expander { Header = m.Shape switch { MaskShape.Ellipse => "Circle mask", MaskShape.Path => "Pen mask", MaskShape.Triangle => "Triangle mask", MaskShape.Diamond => "Diamond mask", MaskShape.Heart => "Heart mask", MaskShape.Star => "Star mask", _ => "Rectangle mask" }, Content = body, IsExpanded = true, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 2, 0, 2) });
         }
     }
 

@@ -408,17 +408,48 @@ public sealed class CpuCompositor : ICompositor
             // Signed distance (in source pixels) from the mask edge; negative = inside.
             double px = u * sw, py = v * sh;
             double mx = m.X * sw - grow, my = m.Y * sh - grow, mw = m.W * sw + 2 * grow, mh = m.H * sh + 2 * grow;
+            double rx = Math.Max(1e-6, mw / 2), ry = Math.Max(1e-6, mh / 2);
+            double cx = mx + rx, cy = my + ry;
+            double nx = (px - cx) / rx, ny = (py - cy) / ry;   // -1..1 across the mask box
+            double scale = Math.Min(rx, ry);
             double d;
-            if (m.Shape == MaskShape.Ellipse)
+            switch (m.Shape)
             {
-                double rx = Math.Max(1e-6, mw / 2), ry = Math.Max(1e-6, mh / 2);
-                double nx = (px - (mx + rx)) / rx, ny = (py - (my + ry)) / ry;
-                d = (Math.Sqrt(nx * nx + ny * ny) - 1) * Math.Min(rx, ry);
-            }
-            else
-            {
-                double qx = Math.Abs(px - (mx + mw / 2)) - mw / 2, qy = Math.Abs(py - (my + mh / 2)) - mh / 2;
-                d = Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0)) + Math.Min(Math.Max(qx, qy), 0);
+                case MaskShape.Ellipse:
+                    d = (Math.Sqrt(nx * nx + ny * ny) - 1) * scale;
+                    break;
+                case MaskShape.Diamond:
+                    d = (Math.Abs(nx) + Math.Abs(ny) - 1) * scale * 0.70710678;
+                    break;
+                case MaskShape.Triangle:
+                {
+                    double dh = Math.Abs(nx) - (ny + 1) / 2; // slanted sides, apex at the top
+                    d = Math.Max(dh, ny - 1) * scale;
+                    break;
+                }
+                case MaskShape.Heart:
+                {
+                    double X = nx * 1.15, Y = -ny * 1.15 + 0.35;
+                    double f = Math.Pow(X * X + Y * Y - 1, 3) - X * X * Y * Y * Y;
+                    d = f * scale * 0.5; // implicit heart; sign is what matters, feather softens it
+                    break;
+                }
+                case MaskShape.Star:
+                {
+                    double ang = Math.Atan2(ny, nx);
+                    double r = Math.Sqrt(nx * nx + ny * ny);
+                    double a = Math.PI * 2 / 5;
+                    double seg = Math.Abs(((ang % a) + a) % a - a / 2);
+                    double rstar = 1.0 + (0.45 - 1.0) * (seg / (a / 2)); // 5-point star radius
+                    d = (r - rstar) * scale;
+                    break;
+                }
+                default: // Rectangle (and the Path fallback, though paths use rasterised maps above)
+                {
+                    double qx = Math.Abs(px - cx) - mw / 2, qy = Math.Abs(py - cy) - mh / 2;
+                    d = Math.Sqrt(Math.Max(qx, 0) * Math.Max(qx, 0) + Math.Max(qy, 0) * Math.Max(qy, 0)) + Math.Min(Math.Max(qx, qy), 0);
+                    break;
+                }
             }
             float c = (float)Math.Clamp(0.5 - d / feather, 0, 1) * (float)m.Opacity;
             if (m.Invert) inv *= 1 - c;

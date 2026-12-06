@@ -404,7 +404,7 @@ public static class EffectCatalog
 
 // ====================================================================== masks
 
-public enum MaskShape { Rectangle, Ellipse, Path }
+public enum MaskShape { Rectangle, Ellipse, Path, Triangle, Diamond, Heart, Star }
 
 /// <summary>A pen-tool point (layer fractions); In/Out are bezier handle offsets from the point.</summary>
 public sealed class MaskPoint
