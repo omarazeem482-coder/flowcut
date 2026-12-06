@@ -424,6 +424,18 @@ public sealed partial class MainWindow
         add.Flyout = menu; Grid.SetColumn(add, 1); head.Children.Add(add);
         p.Children.Add(head);
 
+        // One-click looks (tuned stacks).
+        var looks = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 108, ItemHeight = 32, Margin = new Thickness(0, 2, 0, 2) };
+        foreach (var combo in AnimatorCombos.All)
+        {
+            var b = new Button { Content = combo.Name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4) };
+            ToolTipService.SetToolTip(b, combo.Hint);
+            var cid = combo.Id;
+            b.Click += (_, _) => { _session.AddAnimatorCombo(id, cid); _session.SetPlayhead(clip.Start); _player.Play(); };
+            looks.Children.Add(b);
+        }
+        p.Children.Add(looks);
+
         if (clip.Animators.Count == 0)
         {
             p.Children.Add(Note("Add a live motion like a head bob, pulse or sway. Stack several and tweak them with the sliders."));

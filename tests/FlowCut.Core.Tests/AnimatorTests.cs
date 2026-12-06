@@ -249,3 +249,46 @@ public class AnimatorReactiveTests
         Assert.Equal(2.5, a.Sensitivity);
     }
 }
+
+public class AnimatorComboTests
+{
+    [Fact]
+    public void Every_combo_builds_valid_animators()
+    {
+        foreach (var combo in AnimatorCombos.All)
+        {
+            var built = AnimatorCombos.Build(combo);
+            Assert.NotEmpty(built);
+            var c = new Clip { Duration = TestUtil.S(5), Scale = 1, Opacity = 1 };
+            c.Animators.AddRange(built);
+            var o = Animators.Evaluate(c, 0.4, 0.7); // must not throw
+            Assert.InRange(o.OpacityMul, 0, 1);
+        }
+    }
+
+    [Fact]
+    public void Combo_adds_its_parts_to_the_clip()
+    {
+        var s = TestUtil.Session(TestUtil.Image());
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        Assert.True(s.AddAnimatorCombo(clip.Id, "lively"));
+        var c = s.Sequence.Tracks.SelectMany(t => t.Clips).First(x => x.Id == clip.Id);
+        Assert.Equal(2, c.Animators.Count);
+        Assert.Contains(c.Animators, a => a.Type == AnimatorType.HeadBob);
+    }
+
+    [Fact]
+    public void Hype_combo_is_beat_reactive()
+    {
+        var built = AnimatorCombos.Build(AnimatorCombos.Find("hype")!);
+        Assert.All(built, a => Assert.True(a.Reactive));
+    }
+
+    [Fact]
+    public void Unknown_combo_does_nothing()
+    {
+        var s = TestUtil.Session(TestUtil.Image());
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        Assert.False(s.AddAnimatorCombo(clip.Id, "nope"));
+    }
+}

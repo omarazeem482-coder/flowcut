@@ -265,3 +265,69 @@ public static class Animators
         return new AnimatorOffset(dx, dy, drot, sMul, Math.Clamp(oMul, 0, 1));
     }
 }
+
+/// <summary>One-click "looks" — tasteful stacks of animators (several motions tuned to go together).</summary>
+public static class AnimatorCombos
+{
+    public sealed record Part(AnimatorType Type, (string, double)[] Params, bool Reactive = false);
+    public sealed record Combo(string Id, string Name, string Hint, Part[] Parts);
+
+    public static readonly Combo[] All =
+    {
+        new("lively", "Lively", "A natural head bob with a soft breath.", new[]
+        {
+            new Part(AnimatorType.HeadBob, new[] { ("height", 22.0), ("tilt", 4.0), ("speed", 1.6) }),
+            new Part(AnimatorType.Breathe, new[] { ("amount", 4.0), ("speed", 0.6) }),
+        }),
+        new("dreamy", "Dreamy", "Gentle float with a slow shimmer.", new[]
+        {
+            new Part(AnimatorType.Float, new[] { ("distance", 20.0), ("speed", 0.5) }),
+            new Part(AnimatorType.Shimmer, new[] { ("amount", 25.0), ("speed", 0.8) }),
+        }),
+        new("hype", "Hype (beat)", "Pulses and shakes with the music.", new[]
+        {
+            new Part(AnimatorType.Pulse, new[] { ("amount", 14.0), ("speed", 2.0) }, Reactive: true),
+            new Part(AnimatorType.Shake, new[] { ("amount", 10.0), ("speed", 14.0) }, Reactive: true),
+        }),
+        new("floaty", "Floaty", "Drifts up and down with a light rock.", new[]
+        {
+            new Part(AnimatorType.Float, new[] { ("distance", 28.0), ("speed", 0.4) }),
+            new Part(AnimatorType.Rock, new[] { ("angle", 4.0), ("speed", 0.5) }),
+        }),
+        new("kenburns", "Ken Burns", "Slow zoom with a gentle drift — great for photos.", new[]
+        {
+            new Part(AnimatorType.Zoom, new[] { ("rate", 3.0) }),
+            new Part(AnimatorType.Drift, new[] { ("speed", 12.0), ("angle", 20.0) }),
+        }),
+        new("heartbeatpop", "Heartbeat (beat)", "Thumps to the beat.", new[]
+        {
+            new Part(AnimatorType.Heartbeat, new[] { ("amount", 16.0), ("speed", 1.0) }, Reactive: true),
+        }),
+        new("wobblefun", "Wobble", "Playful wobble and sway.", new[]
+        {
+            new Part(AnimatorType.Wobble, new[] { ("amount", 8.0), ("speed", 1.5) }),
+            new Part(AnimatorType.Sway, new[] { ("distance", 18.0), ("speed", 1.0) }),
+        }),
+        new("spinglow", "Spin & shimmer", "Steady spin with a shimmer.", new[]
+        {
+            new Part(AnimatorType.Spin, new[] { ("speed", 60.0) }),
+            new Part(AnimatorType.Shimmer, new[] { ("amount", 20.0), ("speed", 1.2) }),
+        }),
+    };
+
+    public static Combo? Find(string id) => All.FirstOrDefault(c => c.Id == id);
+
+    /// <summary>Builds the animators for a combo (ready to add to a clip).</summary>
+    public static List<Animator> Build(Combo combo)
+    {
+        var list = new List<Animator>();
+        foreach (var part in combo.Parts)
+        {
+            var a = Animator.Create(part.Type);
+            foreach (var (k, v) in part.Params) a.Params[k] = v;
+            a.Reactive = part.Reactive;
+            list.Add(a);
+        }
+        return list;
+    }
+}

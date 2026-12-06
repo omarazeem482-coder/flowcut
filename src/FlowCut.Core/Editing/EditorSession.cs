@@ -862,6 +862,14 @@ public sealed class EditorSession
         return true;
     }, mergeKey: $"anim:{clipId}:{index}:{name}");
 
+    /// <summary>Adds a one-click "look": a tuned stack of animators.</summary>
+    public bool AddAnimatorCombo(Guid clipId, string comboId) => Execute("Add look", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || AnimatorCombos.Find(comboId) is not { } combo) return false;
+        c.Animators.AddRange(AnimatorCombos.Build(combo));
+        return true;
+    });
+
     public bool ClearAnimators(Guid clipId) => Execute("Remove all animators", (_, seq) =>
     {
         if (seq.Find(clipId) is not (Track, Clip c) || c.Animators.Count == 0) return false;
