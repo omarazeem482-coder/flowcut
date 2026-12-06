@@ -53,18 +53,18 @@ public sealed partial class GraphEditor : UserControl
         top.Children.Add(_speedGraph);
         root.Children.Add(top);
 
-        var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        // Wrap the easing presets onto as many rows as needed so none are clipped and no scrollbar overlaps them.
+        var presets = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 82, ItemHeight = 30, Margin = new Thickness(0, 2, 0, 2) };
         foreach (var (k, label) in new[] { (EasingKind.Linear, "Linear"), (EasingKind.EaseInOut, "Ease"), (EasingKind.EaseIn, "In"), (EasingKind.EaseOut, "Out"),
                                            (EasingKind.Overshoot, "Overshoot"), (EasingKind.Bounce, "Bounce"), (EasingKind.Elastic, "Elastic"), (EasingKind.Hold, "Hold") })
         {
-            var b = new Button { Content = label, Padding = new Thickness(6, 3, 6, 3), FontSize = 12 };
+            var b = new Button { Content = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4) };
             ToolTipService.SetToolTip(b, "Apply to the selected keyframe (or all keyframes if none is selected)");
             b.Click += (_, _) => ApplyEasing(k);
             presets.Children.Add(b);
         }
-        var scroller = new ScrollViewer { Content = presets, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        Grid.SetRow(scroller, 1);
-        root.Children.Add(scroller);
+        Grid.SetRow(presets, 1);
+        root.Children.Add(presets);
 
         _canvas = new CanvasControl();
         _canvas.Draw += OnDraw;
