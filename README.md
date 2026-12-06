@@ -85,3 +85,15 @@ scripts/             get-ffmpeg.ps1
 - **Autosave:** every 60 s to `%LOCALAPPDATA%\FlowCut\Autosave`. After a crash, FlowCut offers to recover on the next start.
 - **Proxies** for heavy footage (6K+, 10-bit HEVC 4K): `%LOCALAPPDATA%\FlowCut\Proxies`.
 - **Log:** `%LOCALAPPDATA%\FlowCut\flowcut.log`. Open it with **Help → Open log folder**.
+
+## License
+
+FlowCut is open source under the [MIT License](LICENSE).
+
+## Code signing
+
+Official Windows release downloads are built automatically by GitHub Actions
+from this public repository. FlowCut is applying to the
+[SignPath Foundation](https://signpath.org/) free code signing program for
+open-source software; see the [code signing policy](CODE_SIGNING_POLICY.md).
+Until signing is in place, Windows may warn that the publisher is unverified.
