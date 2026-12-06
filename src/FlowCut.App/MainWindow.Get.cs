@@ -622,6 +622,29 @@ public sealed partial class MainWindow
             .Also(b => b.Click += (_, _) => _ = RemoveBackground(Services.OnnxSegmenter.Models.First(m => m.Id == (Ui.Selected<string>(model) ?? "people")),
                 new MatteRefiner { Softness = soft.Value, Shift = (int)shift.Value, Temporal = steady.Value })));
         body.Children.Add(Note("Makes a new transparent copy (ProRes 4444 .mov, or .png for pictures) and swaps it in. Put a new background on the track below. First use downloads the model."));
+
+        // --- Put a background behind the cut-out (one click) ---
+        var bgBody = Body(Group(p, "Add a background", "Drop a colour or a designed background behind the selected cut-out.", open: true));
+        var bgStyle = Ui.Combo(
+            new[] { ("solid", "Solid colour") }.Concat(Services.BackgroundMaker.Styles.Select(x => (x.Id.ToString(), x.Name))), "solid");
+        bgBody.Children.Add(Ui.Row("Style", bgStyle));
+        string colA = "#1e3c72", colB = "#2a5298";
+        bgBody.Children.Add(Ui.Row("Colour", ColorButton(colA, false, v => colA = v)));
+        bgBody.Children.Add(Ui.Row("Colour 2", ColorButton(colB, false, v => colB = v)));
+        var prompt = new TextBox { PlaceholderText = "Describe it (e.g. sunset, ocean, night)…", Margin = new Thickness(0, 4, 0, 0) };
+        bgBody.Children.Add(prompt);
+        var fromWords = new Button { Content = "Pick colours from the words", FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
+        fromWords.Click += (_, _) =>
+        {
+            var (pa, pb, st) = Services.BackgroundMaker.Palette(prompt.Text);
+            colA = pa; colB = pb;
+            bgStyle.SelectedItem = bgStyle.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == st.ToString()) ?? bgStyle.SelectedItem;
+            ShowMessage("Background", $"Set colours {pa} and {pb}. Now press “Add behind selected”.");
+        };
+        bgBody.Children.Add(fromWords);
+        bgBody.Children.Add(new Button { Content = "Add behind selected clip", Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 4, 0, 0) }
+            .Also(b => b.Click += (_, _) => _ = AddBackground(Ui.Selected<string>(bgStyle) ?? "solid", colA, colB)));
+        bgBody.Children.Add(Note("Inserts a full-screen background on a new track just behind the selected clip. True text-to-image AI backgrounds aren't built in yet."));
     }
 
     private Task RemoveBackground(Services.SegmentModel model, MatteRefiner refiner)
@@ -661,6 +684,23 @@ public sealed partial class MainWindow
             });
             return null;
         });
+    }
+
+    private Task AddBackground(string style, string colorA, string colorB)
+    {
+        if (_session.Selected is not (_, Clip c)) { ShowMessage("Add background", "Select a clip first (usually the cut-out)."); return Task.CompletedTask; }
+        if (style == "solid") { _session.AddColorBackgroundBehind(c.Id, colorA); return Task.CompletedTask; }
+        if (!Enum.TryParse<Services.BackgroundMaker.Style>(style, out var st)) { _session.AddColorBackgroundBehind(c.Id, colorA); return Task.CompletedTask; }
+        return RunJob("Make background", async ct =>
+        {
+            int w = Math.Max(16, _session.Sequence.Width), h = Math.Max(16, _session.Sequence.Height);
+            var path = Path.Combine(GeneratedDir, $"Background {st} {DateTime.Now:HHmmss}.png");
+            await Services.BackgroundMaker.RenderAsync(st, colorA, colorB, w, h, path);
+            var items = await _library.ImportAsync(new[] { path });
+            if (items.FirstOrDefault() is not { } it) return "Couldn't create the background.";
+            _session.AddImageBackgroundBehind(c.Id, it.Asset.Id);
+            return null;
+        }, needsFfmpeg: false);
     }
 
     // ---------------------------------------------------------------- smart cuts

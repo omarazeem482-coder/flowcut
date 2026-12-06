@@ -325,6 +325,34 @@ public sealed class EditorSession
         return created;
     }
 
+    /// <summary>
+    /// Inserts a full-canvas background on a new track directly behind <paramref name="clipId"/>, spanning its time.
+    /// Use it after Remove background to drop a colour or image behind the cut-out. Returns the background clip.
+    /// </summary>
+    public Clip? AddBackgroundBehind(Guid clipId, ClipKind kind, Action<Clip>? init = null)
+    {
+        Clip? bg = null;
+        Execute("Add background", (ed, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track refTrack, Clip refClip)) return false;
+            int refIndex = seq.Tracks.IndexOf(refTrack);
+            var track = new Track { Kind = TrackKind.Video, Name = "Background" };
+            seq.Tracks.Insert(refIndex, track); // earlier in the list = drawn behind the cut-out
+            var c = new Clip { Kind = kind, Start = refClip.Start, Duration = refClip.Duration, Name = "Background" };
+            if (kind == ClipKind.Solid) c.SolidColor = "#202030";
+            init?.Invoke(c);
+            track.Clips.Add(c);
+            bg = c;
+            return true;
+        });
+        if (bg != null) Select(bg.Id);
+        return bg;
+    }
+
+    public Clip? AddColorBackgroundBehind(Guid clipId, string hex) => AddBackgroundBehind(clipId, ClipKind.Solid, c => c.SolidColor = hex);
+
+    public Clip? AddImageBackgroundBehind(Guid clipId, Guid mediaId) => AddBackgroundBehind(clipId, ClipKind.Media, c => c.MediaId = mediaId);
+
     /// <summary>Playhead time inside the clip (clamped), used for keyframing.</summary>
     public long LocalTime(Clip c) => Math.Clamp(Playhead - c.Start, 0, c.Duration);
 
