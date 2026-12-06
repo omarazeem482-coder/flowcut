@@ -863,6 +863,26 @@ public sealed class EditorSession
     }, mergeKey: $"anim:{clipId}:{index}:{name}");
 
     /// <summary>Adds a one-click "look": a tuned stack of animators.</summary>
+    /// <summary>Applies a one-click text style to a text clip (keeps its words). Returns false if not a text clip.</summary>
+    public bool ApplyTitlePreset(Guid clipId, string presetId) => Execute("Text style: " + presetId, (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || c.Text is null || TitlePresets.Find(presetId) is null) return false;
+        TitlePresets.Apply(c.Text, presetId);
+        return true;
+    });
+
+    /// <summary>Adds a new styled title at the playhead.</summary>
+    public Clip? AddTitle(string presetId, string? words = null)
+    {
+        var c = AddGenerated(ClipKind.Text, init: cl =>
+        {
+            cl.Text ??= new TextLayer();
+            if (words != null) cl.Text.Text = words;
+            TitlePresets.Apply(cl.Text, presetId);
+        });
+        return c;
+    }
+
     public bool AddAnimatorCombo(Guid clipId, string comboId) => Execute("Add look", (_, seq) =>
     {
         if (seq.Find(clipId) is not (Track, Clip c) || AnimatorCombos.Find(comboId) is not { } combo) return false;

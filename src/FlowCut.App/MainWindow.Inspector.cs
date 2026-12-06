@@ -501,6 +501,19 @@ public sealed partial class MainWindow
         var box = new TextBox { Text = t.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60 };
         box.TextChanged += (_, _) => FromInspector(() => _session.UpdateClip(id, "Edit text", c => { c.Text!.Text = box.Text; c.Name = box.Text.Split('\n')[0]; }));
         p.Children.Add(box);
+
+        // One-click text styles (templates).
+        p.Children.Add(new TextBlock { Text = "Styles", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 2) });
+        var styles = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 108, ItemHeight = 32 };
+        foreach (var title in TitlePresets.All)
+        {
+            var b = new Button { Content = title.Name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 4, 4) };
+            ToolTipService.SetToolTip(b, title.Hint);
+            var tid = title.Id;
+            b.Click += (_, _) => _session.ApplyTitlePreset(id, tid);
+            styles.Children.Add(b);
+        }
+        p.Children.Add(styles);
         _fonts ??= Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies().OrderBy(f => f).ToArray();
         // FlowCut's fonts first (each shown in itself), then everything installed on the PC.
         var font = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 460 };
