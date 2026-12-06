@@ -159,3 +159,41 @@ public class AnimatorPersistenceTests
         Assert.Equal(77, loaded.Animators[0].Params["height"]);
     }
 }
+
+public class AnimatorMoreTests
+{
+    static Clip Clip() => new() { Duration = TestUtil.S(5), Scale = 1, Opacity = 1 };
+    static Animator With(AnimatorType t, params (string, double)[] p)
+    { var a = Animator.Create(t); foreach (var (k, v) in p) a.Params[k] = v; return a; }
+
+    [Fact]
+    public void Slide_moves_along_its_angle()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Slide, ("distance", 100), ("angle", 0), ("speed", 1), ("phase", 0)));
+        double maxX = 0, maxY = 0;
+        for (double t = 0; t <= 2; t += 0.005) { var o = Animators.Evaluate(c, t); maxX = Math.Max(maxX, Math.Abs(o.Dx)); maxY = Math.Max(maxY, Math.Abs(o.Dy)); }
+        Assert.InRange(maxX, 99, 100.01);
+        Assert.Equal(0, maxY, 3); // angle 0 = pure horizontal
+    }
+
+    [Fact]
+    public void Drift_is_continuous()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Drift, ("speed", 50), ("angle", 0)));
+        Assert.Equal(50, Animators.Evaluate(c, 1).Dx, 3);
+        Assert.Equal(100, Animators.Evaluate(c, 2).Dx, 3);
+    }
+
+    [Fact]
+    public void Zoom_grows_over_time_and_can_reverse()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Zoom, ("rate", 10)));
+        Assert.True(Animators.Evaluate(c, 2).ScaleMul > Animators.Evaluate(c, 1).ScaleMul);
+        var d = Clip(); d.Animators.Add(With(AnimatorType.Zoom, ("rate", -10)));
+        Assert.True(Animators.Evaluate(d, 2).ScaleMul < 1);
+        Assert.True(Animators.Evaluate(d, 2).ScaleMul > 0); // clamped positive
+    }
+}

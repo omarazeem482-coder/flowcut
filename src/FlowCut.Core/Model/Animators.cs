@@ -13,6 +13,7 @@ public enum AnimatorType
     Rock, Pendulum, Spin, Orbit,
     Shake, Wiggle, Jitter,
     Flicker, Blink,
+    Slide, Drift, Zoom, Shimmer, Pan, Swing,
 }
 
 public sealed class Animator
@@ -49,6 +50,8 @@ public static class AnimatorCatalog
         AnimatorType.Rock => "Rock", AnimatorType.Pendulum => "Pendulum", AnimatorType.Spin => "Spin",
         AnimatorType.Orbit => "Orbit", AnimatorType.Shake => "Shake", AnimatorType.Wiggle => "Wiggle",
         AnimatorType.Jitter => "Jitter", AnimatorType.Flicker => "Flicker", AnimatorType.Blink => "Blink",
+        AnimatorType.Slide => "Slide", AnimatorType.Drift => "Drift", AnimatorType.Zoom => "Zoom (Ken Burns)",
+        AnimatorType.Shimmer => "Shimmer", AnimatorType.Pan => "Pan", AnimatorType.Swing => "Swing",
         _ => t.ToString(),
     };
 
@@ -72,6 +75,12 @@ public static class AnimatorCatalog
         AnimatorType.Jitter => "Tiny nervous shiver.",
         AnimatorType.Flicker => "Random opacity flicker.",
         AnimatorType.Blink => "Blinks fully on and off.",
+        AnimatorType.Slide => "Glides out and back along a direction you choose.",
+        AnimatorType.Drift => "Slowly drifts one way — great for parallax backgrounds.",
+        AnimatorType.Zoom => "Slow continuous zoom in or out, like the Ken Burns effect on photos.",
+        AnimatorType.Shimmer => "Smoothly fades brighter and dimmer.",
+        AnimatorType.Pan => "Slides left and right in a steady sweep.",
+        AnimatorType.Swing => "Swings from a pivot like something hanging.",
         _ => "",
     };
 
@@ -98,6 +107,12 @@ public static class AnimatorCatalog
         AnimatorType.Jitter => new[] { new AnimatorParam("amount", "Amount", 1, 60, 6, "px", 0.5), new AnimatorParam("speed", "Speed", 2, 40, 20, "/s", 1) },
         AnimatorType.Flicker => new[] { new AnimatorParam("amount", "Dip", 5, 100, 70, "%", 1), new AnimatorParam("speed", "Speed", 1, 30, 10, "/s", 1) },
         AnimatorType.Blink => new[] { new AnimatorParam("speed", "Speed", 0.2, 20, 2, "/s", 0.2), new AnimatorParam("amount", "Off level", 0, 90, 0, "%", 1) },
+        AnimatorType.Slide => new[] { new AnimatorParam("distance", "Distance", 2, 800, 80, "px", 1), new AnimatorParam("angle", "Direction", 0, 360, 0, "°", 5), new AnimatorParam("speed", "Speed", 0.1, 8, 0.8, "/s", 0.1), Phase },
+        AnimatorType.Drift => new[] { new AnimatorParam("speed", "Speed", 1, 300, 30, "px/s", 1), new AnimatorParam("angle", "Direction", 0, 360, 0, "°", 5) },
+        AnimatorType.Zoom => new[] { new AnimatorParam("rate", "Zoom rate", -20, 20, 4, "%/s", 0.5) },
+        AnimatorType.Shimmer => new[] { new AnimatorParam("amount", "Amount", 5, 100, 40, "%", 1), new AnimatorParam("speed", "Speed", 0.1, 10, 1.5, "/s", 0.1), Phase },
+        AnimatorType.Pan => new[] { new AnimatorParam("distance", "Distance", 2, 800, 100, "px", 1), new AnimatorParam("speed", "Speed", 0.1, 8, 0.6, "/s", 0.1), Phase },
+        AnimatorType.Swing => new[] { new AnimatorParam("angle", "Angle", 1, 120, 20, "°", 0.5), new AnimatorParam("speed", "Speed", 0.1, 5, 0.9, "/s", 0.1), Phase },
         _ => System.Array.Empty<AnimatorParam>(),
     };
 }
@@ -206,6 +221,23 @@ public static class Animators
                 case AnimatorType.Blink:
                     oMul *= Math.Sin(w * t) >= 0 ? 1 : P("amount") / 100;
                     break;
+                case AnimatorType.Slide:
+                case AnimatorType.Pan:
+                {
+                    double ang = (a.Type == AnimatorType.Pan ? 0 : P("angle")) * Math.PI / 180;
+                    double d = P("distance") * Math.Sin(w * t + ph);
+                    dx += d * Math.Cos(ang); dy += d * Math.Sin(ang);
+                    break;
+                }
+                case AnimatorType.Drift:
+                {
+                    double ang = P("angle") * Math.PI / 180, d = P("speed") * t;
+                    dx += d * Math.Cos(ang); dy += d * Math.Sin(ang);
+                    break;
+                }
+                case AnimatorType.Zoom: sMul *= Math.Max(0.01, 1 + P("rate") / 100 * t); break;
+                case AnimatorType.Shimmer: oMul *= 1 - P("amount") / 100 * (0.5 - 0.5 * Math.Cos(w * t + ph)); break;
+                case AnimatorType.Swing: drot += P("angle") * Math.Sin(w * t + ph); break;
             }
         }
         return new AnimatorOffset(dx, dy, drot, sMul, Math.Clamp(oMul, 0, 1));
