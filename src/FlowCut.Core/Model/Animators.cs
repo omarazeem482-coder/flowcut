@@ -1,0 +1,213 @@
+namespace FlowCut.Core.Model;
+
+/// <summary>
+/// Stand-alone, parametric motion behaviours (a "head bob", a pulse, a sway…) that you add from the
+/// Animate button and tune with sliders. Unlike keyframes or one-click presets, an animator is a live
+/// formula evaluated every frame on top of the clip's own transform, so several can be stacked and each
+/// stays editable afterwards. Works on any clip — video, photo, text, shape or sticker.
+/// </summary>
+public enum AnimatorType
+{
+    Bob, HeadBob, Sway, Float, Bounce,
+    Pulse, Breathe, Heartbeat, Wobble,
+    Rock, Pendulum, Spin, Orbit,
+    Shake, Wiggle, Jitter,
+    Flicker, Blink,
+}
+
+public sealed class Animator
+{
+    public AnimatorType Type { get; set; }
+    public bool Enabled { get; set; } = true;
+    /// <summary>Tunable values (px, degrees, %, cycles per second…), keyed by the catalog param name.</summary>
+    public Dictionary<string, double> Params { get; set; } = new();
+
+    public Animator Clone()
+    {
+        var a = (Animator)MemberwiseClone();
+        a.Params = new Dictionary<string, double>(Params);
+        return a;
+    }
+
+    public static Animator Create(AnimatorType type)
+    {
+        var a = new Animator { Type = type };
+        foreach (var p in AnimatorCatalog.Params(type)) a.Params[p.Name] = p.Default;
+        return a;
+    }
+}
+
+public readonly record struct AnimatorParam(string Name, string Label, double Min, double Max, double Default, string Unit, double Step);
+
+public static class AnimatorCatalog
+{
+    public static string DisplayName(AnimatorType t) => t switch
+    {
+        AnimatorType.Bob => "Bob", AnimatorType.HeadBob => "Head bob", AnimatorType.Sway => "Sway",
+        AnimatorType.Float => "Float", AnimatorType.Bounce => "Bounce", AnimatorType.Pulse => "Pulse",
+        AnimatorType.Breathe => "Breathe", AnimatorType.Heartbeat => "Heartbeat", AnimatorType.Wobble => "Wobble",
+        AnimatorType.Rock => "Rock", AnimatorType.Pendulum => "Pendulum", AnimatorType.Spin => "Spin",
+        AnimatorType.Orbit => "Orbit", AnimatorType.Shake => "Shake", AnimatorType.Wiggle => "Wiggle",
+        AnimatorType.Jitter => "Jitter", AnimatorType.Flicker => "Flicker", AnimatorType.Blink => "Blink",
+        _ => t.ToString(),
+    };
+
+    public static string Hint(AnimatorType t) => t switch
+    {
+        AnimatorType.Bob => "Up-and-down head-bob motion.",
+        AnimatorType.HeadBob => "Up-and-down bob with a little tilt — a natural head bop.",
+        AnimatorType.Sway => "Rocks side to side.",
+        AnimatorType.Float => "Gentle drifting float.",
+        AnimatorType.Bounce => "Springy bouncing hops.",
+        AnimatorType.Pulse => "Scales bigger and smaller.",
+        AnimatorType.Breathe => "Slow, soft scaling like breathing.",
+        AnimatorType.Heartbeat => "Double-thump scale, like a heartbeat.",
+        AnimatorType.Wobble => "Scales and tilts together.",
+        AnimatorType.Rock => "Tilts back and forth.",
+        AnimatorType.Pendulum => "Swings like a pendulum.",
+        AnimatorType.Spin => "Spins continuously.",
+        AnimatorType.Orbit => "Travels in a circle.",
+        AnimatorType.Shake => "Fast random camera shake.",
+        AnimatorType.Wiggle => "Smooth wandering drift.",
+        AnimatorType.Jitter => "Tiny nervous shiver.",
+        AnimatorType.Flicker => "Random opacity flicker.",
+        AnimatorType.Blink => "Blinks fully on and off.",
+        _ => "",
+    };
+
+    static readonly AnimatorParam Speed = new("speed", "Speed", 0.1, 10, 1.5, "/s", 0.1);
+    static readonly AnimatorParam Phase = new("phase", "Offset", 0, 1, 0, "", 0.05);
+
+    public static AnimatorParam[] Params(AnimatorType t) => t switch
+    {
+        AnimatorType.Bob => new[] { new AnimatorParam("height", "Height", 2, 400, 40, "px", 1), Speed, Phase },
+        AnimatorType.HeadBob => new[] { new AnimatorParam("height", "Height", 2, 400, 30, "px", 1), new AnimatorParam("tilt", "Tilt", 0, 45, 5, "°", 0.5), Speed, Phase },
+        AnimatorType.Sway => new[] { new AnimatorParam("distance", "Distance", 2, 600, 50, "px", 1), Speed, Phase },
+        AnimatorType.Float => new[] { new AnimatorParam("distance", "Distance", 2, 300, 25, "px", 1), new AnimatorParam("speed", "Speed", 0.1, 5, 0.6, "/s", 0.1), Phase },
+        AnimatorType.Bounce => new[] { new AnimatorParam("height", "Height", 2, 500, 60, "px", 1), new AnimatorParam("speed", "Speed", 0.1, 8, 1.2, "/s", 0.1), Phase },
+        AnimatorType.Pulse => new[] { new AnimatorParam("amount", "Amount", 1, 80, 8, "%", 0.5), Speed, Phase },
+        AnimatorType.Breathe => new[] { new AnimatorParam("amount", "Amount", 1, 50, 5, "%", 0.5), new AnimatorParam("speed", "Speed", 0.1, 3, 0.5, "/s", 0.1), Phase },
+        AnimatorType.Heartbeat => new[] { new AnimatorParam("amount", "Amount", 1, 60, 12, "%", 0.5), new AnimatorParam("speed", "Speed", 0.1, 4, 1, "/s", 0.1), Phase },
+        AnimatorType.Wobble => new[] { new AnimatorParam("amount", "Amount", 1, 60, 8, "%", 0.5), Speed, Phase },
+        AnimatorType.Rock => new[] { new AnimatorParam("angle", "Angle", 1, 90, 10, "°", 0.5), Speed, Phase },
+        AnimatorType.Pendulum => new[] { new AnimatorParam("angle", "Angle", 1, 120, 30, "°", 0.5), new AnimatorParam("speed", "Speed", 0.1, 5, 0.8, "/s", 0.1), Phase },
+        AnimatorType.Spin => new[] { new AnimatorParam("speed", "Speed", -720, 720, 120, "°/s", 5), new AnimatorParam("phase", "Start angle", 0, 1, 0, "", 0.05) },
+        AnimatorType.Orbit => new[] { new AnimatorParam("radius", "Radius", 2, 500, 60, "px", 1), Speed, Phase },
+        AnimatorType.Shake => new[] { new AnimatorParam("amount", "Amount", 1, 200, 20, "px", 1), new AnimatorParam("speed", "Speed", 1, 30, 12, "/s", 1) },
+        AnimatorType.Wiggle => new[] { new AnimatorParam("amount", "Amount", 1, 400, 40, "px", 1), new AnimatorParam("speed", "Speed", 0.1, 10, 2, "/s", 0.1) },
+        AnimatorType.Jitter => new[] { new AnimatorParam("amount", "Amount", 1, 60, 6, "px", 0.5), new AnimatorParam("speed", "Speed", 2, 40, 20, "/s", 1) },
+        AnimatorType.Flicker => new[] { new AnimatorParam("amount", "Dip", 5, 100, 70, "%", 1), new AnimatorParam("speed", "Speed", 1, 30, 10, "/s", 1) },
+        AnimatorType.Blink => new[] { new AnimatorParam("speed", "Speed", 0.2, 20, 2, "/s", 0.2), new AnimatorParam("amount", "Off level", 0, 90, 0, "%", 1) },
+        _ => System.Array.Empty<AnimatorParam>(),
+    };
+}
+
+/// <summary>What a stack of animators adds to a clip's transform at one moment.</summary>
+public readonly record struct AnimatorOffset(double Dx, double Dy, double Drot, double ScaleMul, double OpacityMul)
+{
+    public static readonly AnimatorOffset None = new(0, 0, 0, 1, 1);
+}
+
+public static class Animators
+{
+    const double Tau = Math.PI * 2;
+
+    /// <summary>Deterministic hash → [-1, 1].</summary>
+    static double Hash(long n)
+    {
+        unchecked
+        {
+            ulong x = (ulong)(n * 2654435761L + 1013904223L);
+            x ^= x >> 13; x *= 0xff51afd7ed558ccdUL; x ^= x >> 17;
+            return (x & 0xFFFFFF) / (double)0xFFFFFF * 2 - 1;
+        }
+    }
+
+    /// <summary>Stepped random that changes once per step.</summary>
+    static double Stepped(double t, int seed) => Hash((long)Math.Floor(t) + seed * 9973L);
+
+    /// <summary>Smooth value noise in [-1, 1].</summary>
+    static double Noise(double t, int seed)
+    {
+        long i = (long)Math.Floor(t);
+        double f = t - i, u = f * f * (3 - 2 * f);
+        double a = Hash(i + seed * 9973L), b = Hash(i + 1 + seed * 9973L);
+        return a + (b - a) * u;
+    }
+
+    /// <summary>Evaluates every enabled animator on the clip at clip-local time <paramref name="seconds"/>.</summary>
+    public static AnimatorOffset Evaluate(Clip c, double seconds)
+    {
+        if (c.Animators.Count == 0) return AnimatorOffset.None;
+        double dx = 0, dy = 0, drot = 0, sMul = 1, oMul = 1;
+        int idx = 0;
+        foreach (var a in c.Animators)
+        {
+            idx++;
+            if (!a.Enabled) continue;
+            double P(string name)
+            {
+                if (a.Params.TryGetValue(name, out var v)) return v;
+                foreach (var spec in AnimatorCatalog.Params(a.Type)) if (spec.Name == name) return spec.Default;
+                return 0;
+            }
+            double t = seconds;
+            double sp = P("speed"), ph = P("phase") * Tau;
+            double w = Tau * sp;
+            switch (a.Type)
+            {
+                case AnimatorType.Bob: dy += -P("height") * Math.Sin(w * t + ph); break;
+                case AnimatorType.HeadBob:
+                    dy += -P("height") * Math.Sin(w * t + ph);
+                    drot += P("tilt") * Math.Sin(w * t + ph);
+                    break;
+                case AnimatorType.Sway: dx += P("distance") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Float:
+                    dy += -P("distance") * Math.Sin(w * t + ph);
+                    dx += P("distance") * 0.4 * Math.Sin(w * 0.7 * t + ph);
+                    break;
+                case AnimatorType.Bounce: dy += -P("height") * Math.Abs(Math.Sin(w * t * 0.5 + ph)); break;
+                case AnimatorType.Pulse: sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
+                case AnimatorType.Breathe: sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
+                case AnimatorType.Heartbeat:
+                {
+                    double x = w * t + ph;
+                    double beat = Math.Pow(Math.Max(0, Math.Sin(x)), 16) + 0.6 * Math.Pow(Math.Max(0, Math.Sin(x - 0.6)), 16);
+                    sMul *= 1 + P("amount") / 100 * beat;
+                    break;
+                }
+                case AnimatorType.Wobble:
+                    sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph);
+                    drot += P("amount") * 0.35 * Math.Sin(w * 1.3 * t + ph);
+                    break;
+                case AnimatorType.Rock: drot += P("angle") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Pendulum: drot += P("angle") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Spin: drot += P("speed") * t + P("phase") * 360; break;
+                case AnimatorType.Orbit:
+                    dx += P("radius") * Math.Cos(w * t + ph);
+                    dy += P("radius") * Math.Sin(w * t + ph);
+                    break;
+                case AnimatorType.Shake:
+                    dx += P("amount") * Stepped(t * P("speed"), idx * 2);
+                    dy += P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
+                    break;
+                case AnimatorType.Wiggle:
+                    dx += P("amount") * Noise(t * P("speed"), idx * 2);
+                    dy += P("amount") * Noise(t * P("speed"), idx * 2 + 1);
+                    break;
+                case AnimatorType.Jitter:
+                    dx += P("amount") * Stepped(t * P("speed"), idx * 2);
+                    dy += P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
+                    sMul *= 1 + P("amount") / 600 * Stepped(t * P("speed"), idx * 3);
+                    break;
+                case AnimatorType.Flicker:
+                    oMul *= Stepped(t * P("speed"), idx) > 0.1 ? 1 : 1 - P("amount") / 100;
+                    break;
+                case AnimatorType.Blink:
+                    oMul *= Math.Sin(w * t) >= 0 ? 1 : P("amount") / 100;
+                    break;
+            }
+        }
+        return new AnimatorOffset(dx, dy, drot, sMul, Math.Clamp(oMul, 0, 1));
+    }
+}

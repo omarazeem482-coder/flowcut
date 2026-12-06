@@ -796,6 +796,51 @@ public sealed class EditorSession
         return true;
     });
 
+    // ------------------------------------------------------------------ stand-alone motion animators
+
+    /// <summary>Adds a motion animator (head bob, pulse, sway…) with its default settings; returns its id.</summary>
+    public Guid? AddAnimator(Guid clipId, AnimatorType type)
+    {
+        Animator? made = null;
+        Execute($"Add {AnimatorCatalog.DisplayName(type)}", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track, Clip c)) return false;
+            made = Animator.Create(type);
+            c.Animators.Add(made);
+            return true;
+        });
+        return made is null ? null : clipId; // the clip is the handle; animators are addressed by index
+    }
+
+    public bool RemoveAnimator(Guid clipId, int index) => Execute("Remove animator", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || index < 0 || index >= c.Animators.Count) return false;
+        c.Animators.RemoveAt(index);
+        return true;
+    });
+
+    public bool ToggleAnimator(Guid clipId, int index, bool on) => Execute(on ? "Enable animator" : "Disable animator", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || index < 0 || index >= c.Animators.Count) return false;
+        c.Animators[index].Enabled = on;
+        return true;
+    });
+
+    /// <summary>Changes one slider of one animator. Coalesces while dragging via <paramref name="mergeKey"/>.</summary>
+    public bool SetAnimatorParam(Guid clipId, int index, string name, double value) => Execute("Adjust animator", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || index < 0 || index >= c.Animators.Count) return false;
+        c.Animators[index].Params[name] = value;
+        return true;
+    }, mergeKey: $"anim:{clipId}:{index}:{name}");
+
+    public bool ClearAnimators(Guid clipId) => Execute("Remove all animators", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || c.Animators.Count == 0) return false;
+        c.Animators.Clear();
+        return true;
+    });
+
     // ------------------------------------------------------------------ keyframes on the timeline
 
     /// <summary>Clip-local times that hold at least one keyframe (any property), sorted.</summary>

@@ -146,6 +146,8 @@ public sealed class Clip
     public bool CornerPin { get; set; }
     /// <summary>Extra animatable values (3D position/rotation, camera zoom, focus, depth of field).</summary>
     public Dictionary<string, double> Values { get; set; } = new();
+    /// <summary>Stand-alone motion animators (head bob, pulse, sway…) layered on top of the transform.</summary>
+    public List<Animator> Animators { get; set; } = new();
 
     [JsonIgnore] public bool IsGenerated => Kind != ClipKind.Media;
     [JsonIgnore] public long End => Start + Duration;
@@ -171,6 +173,7 @@ public sealed class Clip
         c.Masks = Masks.Select(m => m.Clone()).ToList();
         c.Expressions = new Dictionary<string, string>(Expressions);
         c.Values = new Dictionary<string, double>(Values);
+        c.Animators = Animators.Select(a => a.Clone()).ToList();
         c.Text = Text?.Clone();
         c.Shape = Shape?.Clone();
         c.Particles = Particles?.Clone();

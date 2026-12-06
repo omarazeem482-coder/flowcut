@@ -246,6 +246,11 @@ public static class FrameEvaluator
         double rot = Animation.Value(c, Prop.Rotation, lt) + extraRot;
         double opacity = Math.Clamp(Animation.Value(c, Prop.Opacity, lt), 0, 1);
         double ax = Animation.Value(c, Prop.AnchorX, lt), ay = Animation.Value(c, Prop.AnchorY, lt);
+        if (c.Animators.Count > 0)
+        {
+            var off = Animators.Evaluate(c, lt / (double)Flicks.PerSecond);
+            x += off.Dx; y += off.Dy; rot += off.Drot; scale *= off.ScaleMul; opacity = Math.Clamp(opacity * off.OpacityMul, 0, 1);
+        }
         if (c.AutoOrient)
         {
             // Face the direction of travel: the angle of the motion path at this moment.

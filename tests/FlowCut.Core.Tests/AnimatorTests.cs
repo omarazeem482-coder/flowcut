@@ -1,0 +1,161 @@
+using FlowCut.Core.Model;
+using Xunit;
+
+namespace FlowCut.Core.Tests;
+
+public class AnimatorTests
+{
+    static Clip Clip() => new() { Duration = TestUtil.S(5), X = 0, Y = 0, Scale = 1, Rotation = 0, Opacity = 1 };
+
+    static Animator With(AnimatorType t, params (string, double)[] p)
+    {
+        var a = Animator.Create(t);
+        foreach (var (k, v) in p) a.Params[k] = v;
+        return a;
+    }
+
+    [Fact]
+    public void No_animators_means_no_offset()
+    {
+        var off = Animators.Evaluate(Clip(), 1.2);
+        Assert.Equal(AnimatorOffset.None, off);
+    }
+
+    [Fact]
+    public void Create_fills_default_params()
+    {
+        var a = Animator.Create(AnimatorType.HeadBob);
+        Assert.Equal(30, a.Params["height"]);
+        Assert.Equal(5, a.Params["tilt"]);
+        Assert.True(a.Params.ContainsKey("speed"));
+    }
+
+    [Fact]
+    public void Bob_moves_vertically_only_and_stays_in_range()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Bob, ("height", 50), ("speed", 1), ("phase", 0)));
+        double maxY = 0;
+        for (double t = 0; t <= 2; t += 0.01)
+        {
+            var o = Animators.Evaluate(c, t);
+            Assert.Equal(0, o.Dx, 6);
+            Assert.Equal(1, o.ScaleMul, 6);
+            maxY = Math.Max(maxY, Math.Abs(o.Dy));
+        }
+        Assert.InRange(maxY, 49, 50.001); // reaches ~height
+    }
+
+    [Fact]
+    public void Head_bob_adds_tilt()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.HeadBob, ("height", 30), ("tilt", 8), ("speed", 1)));
+        double maxRot = 0;
+        for (double t = 0; t <= 2; t += 0.01) maxRot = Math.Max(maxRot, Math.Abs(Animators.Evaluate(c, t).Drot));
+        Assert.InRange(maxRot, 7.9, 8.001);
+    }
+
+    [Fact]
+    public void Disabled_animator_contributes_nothing()
+    {
+        var c = Clip();
+        var a = With(AnimatorType.Pulse, ("amount", 20), ("speed", 2));
+        a.Enabled = false;
+        c.Animators.Add(a);
+        Assert.Equal(AnimatorOffset.None, Animators.Evaluate(c, 0.3));
+    }
+
+    [Fact]
+    public void Pulse_scales_within_amount()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Pulse, ("amount", 10), ("speed", 1), ("phase", 0)));
+        double min = 2, max = 0;
+        for (double t = 0; t <= 2; t += 0.005) { var s = Animators.Evaluate(c, t).ScaleMul; min = Math.Min(min, s); max = Math.Max(max, s); }
+        Assert.InRange(max, 1.09, 1.1001);
+        Assert.InRange(min, 0.9, 0.9101);
+    }
+
+    [Fact]
+    public void Spin_is_continuous_and_grows_with_time()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Spin, ("speed", 90))); // 90 deg/s
+        Assert.Equal(90, Animators.Evaluate(c, 1).Drot, 3);
+        Assert.Equal(180, Animators.Evaluate(c, 2).Drot, 3);
+    }
+
+    [Fact]
+    public void Phase_offsets_two_clips()
+    {
+        var c1 = Clip(); c1.Animators.Add(With(AnimatorType.Bob, ("height", 40), ("speed", 1), ("phase", 0)));
+        var c2 = Clip(); c2.Animators.Add(With(AnimatorType.Bob, ("height", 40), ("speed", 1), ("phase", 0.5)));
+        var a = Animators.Evaluate(c1, 0.25).Dy;
+        var b = Animators.Evaluate(c2, 0.25).Dy;
+        Assert.True(Math.Abs(a - b) > 1); // half-cycle apart → different
+    }
+
+    [Fact]
+    public void Flicker_keeps_opacity_in_zero_to_one()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Flicker, ("amount", 80), ("speed", 10)));
+        for (double t = 0; t <= 3; t += 0.013)
+        {
+            var o = Animators.Evaluate(c, t).OpacityMul;
+            Assert.InRange(o, 0, 1);
+        }
+    }
+
+    [Fact]
+    public void Stacked_animators_combine()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Bob, ("height", 30), ("speed", 1)));
+        c.Animators.Add(With(AnimatorType.Pulse, ("amount", 10), ("speed", 1)));
+        var o = Animators.Evaluate(c, 0.3);
+        Assert.NotEqual(0, o.Dy);
+        Assert.NotEqual(1, o.ScaleMul);
+    }
+
+    [Fact]
+    public void Clone_is_independent()
+    {
+        var c = Clip();
+        c.Animators.Add(With(AnimatorType.Bob, ("height", 30)));
+        var d = c.Clone();
+        d.Animators[0].Params["height"] = 99;
+        Assert.Equal(30, c.Animators[0].Params["height"]);
+    }
+
+    [Fact]
+    public void Every_animator_type_has_params_and_evaluates()
+    {
+        foreach (AnimatorType t in Enum.GetValues<AnimatorType>())
+        {
+            Assert.NotEmpty(AnimatorCatalog.Params(t));
+            var c = Clip();
+            c.Animators.Add(Animator.Create(t));
+            var o = Animators.Evaluate(c, 0.37); // must not throw
+            Assert.InRange(o.OpacityMul, 0, 1);
+        }
+    }
+}
+
+public class AnimatorPersistenceTests
+{
+    [Fact]
+    public void Animators_survive_save_and_load()
+    {
+        var s = TestUtil.Session(TestUtil.Video(4));
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        s.AddAnimator(clip.Id, AnimatorType.HeadBob);
+        s.SetAnimatorParam(clip.Id, 0, "height", 77);
+
+        var q = FlowCut.Core.Persistence.ProjectSerializer.Deserialize(FlowCut.Core.Persistence.ProjectSerializer.Serialize(s.Project));
+        var loaded = q.Sequence.Tracks.SelectMany(t => t.Clips).First(c => c.Animators.Count > 0);
+        Assert.Equal(AnimatorType.HeadBob, loaded.Animators[0].Type);
+        Assert.Equal(77, loaded.Animators[0].Params["height"]);
+    }
+}

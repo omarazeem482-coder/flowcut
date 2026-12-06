@@ -4,6 +4,7 @@ using FlowCut.Core.Time;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 
 namespace FlowCut.App;
@@ -221,6 +222,7 @@ public sealed partial class MainWindow
                 p.Children.Add(Note("Effects on an adjustment layer apply to everything on the tracks below it. Add effects from the Effects tab."));
 
             if (clip.Kind is not (ClipKind.Adjustment or ClipKind.Null or ClipKind.Camera)) BuildAnimationSection(p, clip);
+            BuildAnimatorSection(p, clip);
             if (clip.Kind != ClipKind.Adjustment)
             {
                 p.Children.Add(Ui.Header("Transform"));
@@ -397,6 +399,73 @@ public sealed partial class MainWindow
         Fill();
         p.Children.Add(grid);
         p.Children.Add(lenRow);
+    }
+
+    // ---------------------------------------------------------------- stand-alone motion animators
+
+    private void BuildAnimatorSection(StackPanel p, Clip clip)
+    {
+        var id = clip.Id;
+        var head = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = Ui.Header("Animate"); Grid.SetColumn(title, 0); head.Children.Add(title);
+
+        var add = new DropDownButton { Content = "＋ Add", FontSize = 12 };
+        var menu = new MenuFlyout();
+        foreach (AnimatorType t in Enum.GetValues<AnimatorType>())
+        {
+            var item = new MenuFlyoutItem { Text = AnimatorCatalog.DisplayName(t) };
+            ToolTipService.SetToolTip(item, AnimatorCatalog.Hint(t));
+            var type = t;
+            item.Click += (_, _) => { _session.AddAnimator(id, type); _session.SetPlayhead(clip.Start); _player.Play(); };
+            menu.Items.Add(item);
+        }
+        add.Flyout = menu; Grid.SetColumn(add, 1); head.Children.Add(add);
+        p.Children.Add(head);
+
+        if (clip.Animators.Count == 0)
+        {
+            p.Children.Add(Note("Add a live motion like a head bob, pulse or sway. Stack several and tweak them with the sliders."));
+            return;
+        }
+
+        for (int i = 0; i < clip.Animators.Count; i++)
+        {
+            int index = i;
+            var anim = clip.Animators[i];
+            var card = new StackPanel { Spacing = 2, Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 0),
+                CornerRadius = new CornerRadius(6), Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] };
+
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var on = new CheckBox { IsChecked = anim.Enabled, MinWidth = 0, Margin = new Thickness(0, 0, 6, 0) };
+            on.Checked += (_, _) => _session.ToggleAnimator(id, index, true);
+            on.Unchecked += (_, _) => _session.ToggleAnimator(id, index, false);
+            Grid.SetColumn(on, 0); row.Children.Add(on);
+            var name = new TextBlock { Text = AnimatorCatalog.DisplayName(anim.Type), VerticalAlignment = VerticalAlignment.Center, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+            Grid.SetColumn(name, 1); row.Children.Add(name);
+            var del = new Button { Content = "✕", FontSize = 11, Padding = new Thickness(6, 2, 6, 2) };
+            del.Click += (_, _) => _session.RemoveAnimator(id, index);
+            Grid.SetColumn(del, 2); row.Children.Add(del);
+            card.Children.Add(row);
+
+            foreach (var spec in AnimatorCatalog.Params(anim.Type))
+            {
+                double cur = anim.Params.TryGetValue(spec.Name, out var v) ? v : spec.Default;
+                var sl = Ui.Slider(cur, spec.Min, spec.Max, spec.Step);
+                var pn = spec.Name;
+                sl.ValueChanged += (_, e) => FromInspector(() => _session.SetAnimatorParam(id, index, pn, e.NewValue));
+                card.Children.Add(Ui.Row(spec.Unit.Length > 0 ? $"{spec.Label} ({spec.Unit})" : spec.Label, sl));
+            }
+            p.Children.Add(card);
+        }
+
+        var clear = new Button { Content = "Remove all", FontSize = 12, Margin = new Thickness(0, 6, 0, 0) };
+        clear.Click += (_, _) => _session.ClearAnimators(id);
+        p.Children.Add(clear);
     }
 
     // ---------------------------------------------------------------- text, shape, particles
