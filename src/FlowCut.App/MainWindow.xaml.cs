@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
         _player = new PreviewPlayer(_session, dq, _textRasterizer) { Scale = _settings.PreviewScale };
 
         SetupWindowChrome();
+        SetupAudioReactivity();
 
         MediaGrid.ItemsSource = _library.Items;
         _library.Items.CollectionChanged += (_, _) =>

@@ -841,6 +841,20 @@ public sealed class EditorSession
         return true;
     });
 
+    public bool SetAnimatorReactive(Guid clipId, int index, bool on) => Execute(on ? "React to audio" : "Stop reacting", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || index < 0 || index >= c.Animators.Count) return false;
+        c.Animators[index].Reactive = on;
+        return true;
+    });
+
+    public bool SetAnimatorSensitivity(Guid clipId, int index, double value) => Execute("Audio sensitivity", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c) || index < 0 || index >= c.Animators.Count) return false;
+        c.Animators[index].Sensitivity = value;
+        return true;
+    }, mergeKey: $"animsens:{clipId}:{index}");
+
     // ------------------------------------------------------------------ keyframes on the timeline
 
     /// <summary>Clip-local times that hold at least one keyframe (any property), sorted.</summary>

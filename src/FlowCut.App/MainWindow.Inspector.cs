@@ -460,6 +460,18 @@ public sealed partial class MainWindow
                 sl.ValueChanged += (_, e) => FromInspector(() => _session.SetAnimatorParam(id, index, pn, e.NewValue));
                 card.Children.Add(Ui.Row(spec.Unit.Length > 0 ? $"{spec.Label} ({spec.Unit})" : spec.Label, sl));
             }
+
+            // Beat reactivity: make this motion pump with the clip's audio.
+            var react = new CheckBox { Content = "React to audio", IsChecked = anim.Reactive, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) };
+            var sens = Ui.Slider(anim.Sensitivity, 0, 3, 0.1);
+            var sensRow = Ui.Row("Sensitivity", sens);
+            sensRow.Visibility = anim.Reactive ? Visibility.Visible : Visibility.Collapsed;
+            react.Checked += (_, _) => { _session.SetAnimatorReactive(id, index, true); EnsureAudioEnvelope(id); sensRow.Visibility = Visibility.Visible; };
+            react.Unchecked += (_, _) => { _session.SetAnimatorReactive(id, index, false); sensRow.Visibility = Visibility.Collapsed; };
+            sens.ValueChanged += (_, e) => FromInspector(() => _session.SetAnimatorSensitivity(id, index, e.NewValue));
+            card.Children.Add(react);
+            card.Children.Add(sensRow);
+            if (anim.Reactive) EnsureAudioEnvelope(id);
             p.Children.Add(card);
         }
 

@@ -20,6 +20,10 @@ public sealed class Animator
 {
     public AnimatorType Type { get; set; }
     public bool Enabled { get; set; } = true;
+    /// <summary>When true, the motion pumps with the clip's audio loudness (beat-reactive).</summary>
+    public bool Reactive { get; set; }
+    /// <summary>How strongly audio drives the motion when <see cref="Reactive"/> (1 = normal).</summary>
+    public double Sensitivity { get; set; } = 1.5;
     /// <summary>Tunable values (px, degrees, %, cycles per second…), keyed by the catalog param name.</summary>
     public Dictionary<string, double> Params { get; set; } = new();
 
@@ -127,7 +131,14 @@ public static class Animators
 {
     const double Tau = Math.PI * 2;
 
-    /// <summary>Deterministic hash → [-1, 1].</summary>
+    /// <summary>
+    /// Ambient audio-loudness source for beat-reactive animators, set by the player/export before a frame is
+    /// evaluated: (clipId, clip-local seconds) → level 0..1. Null means "no audio data", treated as full level.
+    /// </summary>
+    public static Func<Guid, double, double>? AudioProvider;
+
+    public static double SampleLevel(Guid clipId, double seconds) => AudioProvider?.Invoke(clipId, seconds) ?? 1.0;
+
     static double Hash(long n)
     {
         unchecked
@@ -138,10 +149,8 @@ public static class Animators
         }
     }
 
-    /// <summary>Stepped random that changes once per step.</summary>
     static double Stepped(double t, int seed) => Hash((long)Math.Floor(t) + seed * 9973L);
 
-    /// <summary>Smooth value noise in [-1, 1].</summary>
     static double Noise(double t, int seed)
     {
         long i = (long)Math.Floor(t);
@@ -150,8 +159,9 @@ public static class Animators
         return a + (b - a) * u;
     }
 
-    /// <summary>Evaluates every enabled animator on the clip at clip-local time <paramref name="seconds"/>.</summary>
-    public static AnimatorOffset Evaluate(Clip c, double seconds)
+    /// <summary>Evaluates every enabled animator at clip-local <paramref name="seconds"/>. <paramref name="audioLevel"/>
+    /// (0..1) drives any animator with <see cref="Animator.Reactive"/> set.</summary>
+    public static AnimatorOffset Evaluate(Clip c, double seconds, double audioLevel = 1)
     {
         if (c.Animators.Count == 0) return AnimatorOffset.None;
         double dx = 0, dy = 0, drot = 0, sMul = 1, oMul = 1;
@@ -169,76 +179,88 @@ public static class Animators
             double t = seconds;
             double sp = P("speed"), ph = P("phase") * Tau;
             double w = Tau * sp;
+            double ldx = 0, ldy = 0, ldrot = 0, lsMul = 1, loMul = 1;
             switch (a.Type)
             {
-                case AnimatorType.Bob: dy += -P("height") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Bob: ldy = -P("height") * Math.Sin(w * t + ph); break;
                 case AnimatorType.HeadBob:
-                    dy += -P("height") * Math.Sin(w * t + ph);
-                    drot += P("tilt") * Math.Sin(w * t + ph);
+                    ldy = -P("height") * Math.Sin(w * t + ph);
+                    ldrot = P("tilt") * Math.Sin(w * t + ph);
                     break;
-                case AnimatorType.Sway: dx += P("distance") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Sway: ldx = P("distance") * Math.Sin(w * t + ph); break;
                 case AnimatorType.Float:
-                    dy += -P("distance") * Math.Sin(w * t + ph);
-                    dx += P("distance") * 0.4 * Math.Sin(w * 0.7 * t + ph);
+                    ldy = -P("distance") * Math.Sin(w * t + ph);
+                    ldx = P("distance") * 0.4 * Math.Sin(w * 0.7 * t + ph);
                     break;
-                case AnimatorType.Bounce: dy += -P("height") * Math.Abs(Math.Sin(w * t * 0.5 + ph)); break;
-                case AnimatorType.Pulse: sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
-                case AnimatorType.Breathe: sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
+                case AnimatorType.Bounce: ldy = -P("height") * Math.Abs(Math.Sin(w * t * 0.5 + ph)); break;
+                case AnimatorType.Pulse: lsMul = 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
+                case AnimatorType.Breathe: lsMul = 1 + P("amount") / 100 * Math.Sin(w * t + ph); break;
                 case AnimatorType.Heartbeat:
                 {
                     double x = w * t + ph;
                     double beat = Math.Pow(Math.Max(0, Math.Sin(x)), 16) + 0.6 * Math.Pow(Math.Max(0, Math.Sin(x - 0.6)), 16);
-                    sMul *= 1 + P("amount") / 100 * beat;
+                    lsMul = 1 + P("amount") / 100 * beat;
                     break;
                 }
                 case AnimatorType.Wobble:
-                    sMul *= 1 + P("amount") / 100 * Math.Sin(w * t + ph);
-                    drot += P("amount") * 0.35 * Math.Sin(w * 1.3 * t + ph);
+                    lsMul = 1 + P("amount") / 100 * Math.Sin(w * t + ph);
+                    ldrot = P("amount") * 0.35 * Math.Sin(w * 1.3 * t + ph);
                     break;
-                case AnimatorType.Rock: drot += P("angle") * Math.Sin(w * t + ph); break;
-                case AnimatorType.Pendulum: drot += P("angle") * Math.Sin(w * t + ph); break;
-                case AnimatorType.Spin: drot += P("speed") * t + P("phase") * 360; break;
+                case AnimatorType.Rock: ldrot = P("angle") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Pendulum: ldrot = P("angle") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Spin: ldrot = P("speed") * t + P("phase") * 360; break;
                 case AnimatorType.Orbit:
-                    dx += P("radius") * Math.Cos(w * t + ph);
-                    dy += P("radius") * Math.Sin(w * t + ph);
+                    ldx = P("radius") * Math.Cos(w * t + ph);
+                    ldy = P("radius") * Math.Sin(w * t + ph);
                     break;
                 case AnimatorType.Shake:
-                    dx += P("amount") * Stepped(t * P("speed"), idx * 2);
-                    dy += P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
+                    ldx = P("amount") * Stepped(t * P("speed"), idx * 2);
+                    ldy = P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
                     break;
                 case AnimatorType.Wiggle:
-                    dx += P("amount") * Noise(t * P("speed"), idx * 2);
-                    dy += P("amount") * Noise(t * P("speed"), idx * 2 + 1);
+                    ldx = P("amount") * Noise(t * P("speed"), idx * 2);
+                    ldy = P("amount") * Noise(t * P("speed"), idx * 2 + 1);
                     break;
                 case AnimatorType.Jitter:
-                    dx += P("amount") * Stepped(t * P("speed"), idx * 2);
-                    dy += P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
-                    sMul *= 1 + P("amount") / 600 * Stepped(t * P("speed"), idx * 3);
+                    ldx = P("amount") * Stepped(t * P("speed"), idx * 2);
+                    ldy = P("amount") * Stepped(t * P("speed"), idx * 2 + 1);
+                    lsMul = 1 + P("amount") / 600 * Stepped(t * P("speed"), idx * 3);
                     break;
                 case AnimatorType.Flicker:
-                    oMul *= Stepped(t * P("speed"), idx) > 0.1 ? 1 : 1 - P("amount") / 100;
+                    loMul = Stepped(t * P("speed"), idx) > 0.1 ? 1 : 1 - P("amount") / 100;
                     break;
                 case AnimatorType.Blink:
-                    oMul *= Math.Sin(w * t) >= 0 ? 1 : P("amount") / 100;
+                    loMul = Math.Sin(w * t) >= 0 ? 1 : P("amount") / 100;
                     break;
                 case AnimatorType.Slide:
                 case AnimatorType.Pan:
                 {
                     double ang = (a.Type == AnimatorType.Pan ? 0 : P("angle")) * Math.PI / 180;
                     double d = P("distance") * Math.Sin(w * t + ph);
-                    dx += d * Math.Cos(ang); dy += d * Math.Sin(ang);
+                    ldx = d * Math.Cos(ang); ldy = d * Math.Sin(ang);
                     break;
                 }
                 case AnimatorType.Drift:
                 {
                     double ang = P("angle") * Math.PI / 180, d = P("speed") * t;
-                    dx += d * Math.Cos(ang); dy += d * Math.Sin(ang);
+                    ldx = d * Math.Cos(ang); ldy = d * Math.Sin(ang);
                     break;
                 }
-                case AnimatorType.Zoom: sMul *= Math.Max(0.01, 1 + P("rate") / 100 * t); break;
-                case AnimatorType.Shimmer: oMul *= 1 - P("amount") / 100 * (0.5 - 0.5 * Math.Cos(w * t + ph)); break;
-                case AnimatorType.Swing: drot += P("angle") * Math.Sin(w * t + ph); break;
+                case AnimatorType.Zoom: lsMul = Math.Max(0.01, 1 + P("rate") / 100 * t); break;
+                case AnimatorType.Shimmer: loMul = 1 - P("amount") / 100 * (0.5 - 0.5 * Math.Cos(w * t + ph)); break;
+                case AnimatorType.Swing: ldrot = P("angle") * Math.Sin(w * t + ph); break;
             }
+
+            // Beat reactivity: scale this animator's deviation-from-neutral by the current loudness.
+            if (a.Reactive)
+            {
+                double k = Math.Clamp(audioLevel * a.Sensitivity, 0, 4);
+                ldx *= k; ldy *= k; ldrot *= k;
+                lsMul = 1 + (lsMul - 1) * k;
+                loMul = 1 - (1 - loMul) * k;
+            }
+
+            dx += ldx; dy += ldy; drot += ldrot; sMul *= lsMul; oMul *= loMul;
         }
         return new AnimatorOffset(dx, dy, drot, sMul, Math.Clamp(oMul, 0, 1));
     }

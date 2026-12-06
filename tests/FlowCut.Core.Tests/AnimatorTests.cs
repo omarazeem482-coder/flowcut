@@ -197,3 +197,55 @@ public class AnimatorMoreTests
         Assert.True(Animators.Evaluate(d, 2).ScaleMul > 0); // clamped positive
     }
 }
+
+public class AnimatorReactiveTests
+{
+    static Clip Clip() => new() { Duration = TestUtil.S(5), Scale = 1, Opacity = 1 };
+    static Animator Bob(bool reactive, double sens = 1)
+    { var a = Animator.Create(AnimatorType.Bob); a.Params["height"] = 100; a.Params["speed"] = 1; a.Reactive = reactive; a.Sensitivity = sens; return a; }
+
+    [Fact]
+    public void Non_reactive_ignores_audio_level()
+    {
+        var c = Clip(); c.Animators.Add(Bob(false));
+        Assert.Equal(Animators.Evaluate(c, 0.25, 0.0).Dy, Animators.Evaluate(c, 0.25, 1.0).Dy, 6);
+    }
+
+    [Fact]
+    public void Reactive_scales_with_audio_level()
+    {
+        var c = Clip(); c.Animators.Add(Bob(true, 1));
+        double quiet = Math.Abs(Animators.Evaluate(c, 0.25, 0.1).Dy);
+        double loud = Math.Abs(Animators.Evaluate(c, 0.25, 1.0).Dy);
+        Assert.True(loud > quiet * 2);
+    }
+
+    [Fact]
+    public void Reactive_at_silence_is_still()
+    {
+        var c = Clip(); c.Animators.Add(Bob(true, 2));
+        Assert.Equal(0, Animators.Evaluate(c, 0.25, 0.0).Dy, 6);
+    }
+
+    [Fact]
+    public void Sensitivity_amplifies()
+    {
+        var c1 = Clip(); c1.Animators.Add(Bob(true, 1));
+        var c2 = Clip(); c2.Animators.Add(Bob(true, 2));
+        Assert.True(Math.Abs(Animators.Evaluate(c2, 0.25, 0.4).Dy) > Math.Abs(Animators.Evaluate(c1, 0.25, 0.4).Dy));
+    }
+
+    [Fact]
+    public void Reactive_survives_save_load()
+    {
+        var s = TestUtil.Session(TestUtil.Video(4));
+        var clip = s.AddToTimeline(s.Project.Media[0].Id)!;
+        s.AddAnimator(clip.Id, AnimatorType.Pulse);
+        s.SetAnimatorReactive(clip.Id, 0, true);
+        s.SetAnimatorSensitivity(clip.Id, 0, 2.5);
+        var q = FlowCut.Core.Persistence.ProjectSerializer.Deserialize(FlowCut.Core.Persistence.ProjectSerializer.Serialize(s.Project));
+        var a = q.Sequence.Tracks.SelectMany(t => t.Clips).First(c => c.Animators.Count > 0).Animators[0];
+        Assert.True(a.Reactive);
+        Assert.Equal(2.5, a.Sensitivity);
+    }
+}

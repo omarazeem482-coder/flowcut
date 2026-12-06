@@ -248,7 +248,8 @@ public static class FrameEvaluator
         double ax = Animation.Value(c, Prop.AnchorX, lt), ay = Animation.Value(c, Prop.AnchorY, lt);
         if (c.Animators.Count > 0)
         {
-            var off = Animators.Evaluate(c, lt / (double)Flicks.PerSecond);
+            double secs = lt / (double)Flicks.PerSecond;
+            var off = Animators.Evaluate(c, secs, Animators.SampleLevel(c.Id, secs));
             x += off.Dx; y += off.Dy; rot += off.Drot; scale *= off.ScaleMul; opacity = Math.Clamp(opacity * off.OpacityMul, 0, 1);
         }
         if (c.AutoOrient)
