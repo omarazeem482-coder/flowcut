@@ -818,6 +818,19 @@ public sealed partial class MainWindow
         pen.Click += (_, _) => { Overlay.StartPen(id); Overlay.Focus(FocusState.Programmatic); };
         adds.Children.Add(pen);
         p.Children.Add(adds);
+
+        // Cut the masked part (a head, an object…) onto its own layer so it can be animated separately.
+        bool hasRegion = clip.Masks.Any(m => !m.IsCrop);
+        var detach = new CheckBox { Content = "Also cut it out of the original", FontSize = 11, IsChecked = false, Margin = new Thickness(0, 2, 0, 0) };
+        var cutout = new Button { Content = "✂ Cut out to its own layer", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = hasRegion, Margin = new Thickness(0, 4, 0, 0) };
+        ToolTipService.SetToolTip(cutout, "Draw a mask around a part first, then this copies that part to a new layer above so you can animate it on its own. Run it again for more parts.");
+        cutout.Click += (_, _) =>
+        {
+            if (_session.CutOutToNewLayer(id, detach.IsChecked == true) is null)
+                ShowMessage("Cut out", "Draw a mask around the part you want (circle, shape or pen) first, then press Cut out.");
+        };
+        p.Children.Add(cutout);
+        if (hasRegion) p.Children.Add(detach);
         foreach (var m in clip.Masks.Where(m => !m.IsCrop))
         {
             var mid = m.Id;

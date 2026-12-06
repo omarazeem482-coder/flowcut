@@ -486,6 +486,40 @@ public sealed class EditorSession
         return m;
     }
 
+    /// <summary>
+    /// Turns the masked region of a clip (a head, an object, anything you drew a mask around) into its own
+    /// layer on a new track above, so you can animate it separately — the original clip is kept and shows the
+    /// full image again. Run it again on more regions to pull out several parts. With
+    /// <paramref name="hideOnOriginal"/> the region is also cut out of the clip below, so the part detaches
+    /// cleanly (leaving a gap). Needs at least one mask.
+    /// </summary>
+    public Clip? CutOutToNewLayer(Guid clipId, bool hideOnOriginal = false)
+    {
+        Clip? cut = null;
+        Execute("Cut out to its own layer", (_, seq) =>
+        {
+            if (seq.Find(clipId) is not (Track refTrack, Clip refClip)) return false;
+            var region = refClip.Masks.Where(m => !m.IsCrop).ToList();
+            if (region.Count == 0) return false; // need a drawn region first
+            int refIndex = seq.Tracks.IndexOf(refTrack);
+            var track = new Track { Kind = TrackKind.Video, Name = "Cutout" };
+            seq.Tracks.Insert(refIndex + 1, track); // later in the list = drawn on top
+            var clone = refClip.Clone();             // keeps the region masks → shows only that part
+            clone.Id = Guid.NewGuid();
+            clone.Name = "Cutout";
+            clone.Effects = refClip.Effects.Select(e => e.Clone()).ToList();
+            track.Clips.Add(clone);
+            if (hideOnOriginal)
+                foreach (var m in region) m.Invert = !m.Invert; // base hides the cut-out region
+            else
+                refClip.Masks.RemoveAll(m => !m.IsCrop);        // base shows the full image again
+            cut = clone;
+            return true;
+        });
+        if (cut != null) Select(cut.Id);
+        return cut;
+    }
+
     /// <summary>Adds a pen-drawn bezier mask (points in layer fractions).</summary>
     public Mask? AddPathMask(Guid clipId, IReadOnlyList<MaskPoint> points)
     {
