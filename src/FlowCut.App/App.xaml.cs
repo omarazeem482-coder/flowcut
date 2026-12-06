@@ -15,6 +15,8 @@ public partial class App : Application
         {
             try { MainWindowInstance?.EmergencyAutosave(); } catch { }
             AppLog.Write("Unhandled: " + e.Exception);
+            // Keep the app alive through a non-fatal UI glitch rather than losing the user's work to a crash.
+            e.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Write("Fatal: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => { AppLog.Write("Task: " + e.Exception); e.SetObserved(); };

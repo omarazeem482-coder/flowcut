@@ -122,9 +122,11 @@ public sealed partial class MainWindow
             {
                 var entry = e;
                 bool installed = Directory.Exists(Path.Combine(FlowCut.Media.FontLibrary.Folder, e.Package)) && Directory.GetFiles(Path.Combine(FlowCut.Media.FontLibrary.Folder, e.Package), "*.ttf").Length > 0;
+                var preview = new TextBlock { Text = (installed ? "✓ " : "⬇ ") + e.Family, FontSize = 15 };
+                if (installed) preview.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(e.Family); // null is not a valid FontFamily and crashes WinUI
                 var b = new Button
                 {
-                    Content = new TextBlock { Text = (installed ? "✓ " : "⬇ ") + e.Family, FontFamily = installed ? new Microsoft.UI.Xaml.Media.FontFamily(e.Family) : null, FontSize = 15 },
+                    Content = preview,
                     HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
                 };
                 b.Click += (_, _) => _ = RunJob("Get font", async ct =>
