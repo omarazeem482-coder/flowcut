@@ -1,8 +1,31 @@
 # FlowCut
 
-A native Windows 11 video editor: CapCut-simple by default, with a **Pro mode** for precision editing. It is built with C#/.NET 8, WinUI 3 and FFmpeg.
+**A free, open-source video editor for Windows 11 — simple like CapCut, precise like a pro tool.** Built with C#/.NET 8, WinUI 3 and FFmpeg.
 
-All three phases are in: the editor (timeline, preview, cuts, transitions, export), motion graphics (keyframes, graph editor, text, shapes, 21 effects, colour, masks, speed ramps) and the **Get** tab (link downloader, on-device auto captions, silence / filler-word removal, beat cuts, auto-ducking, voice-over, tracking, auto reframe). Phase 4 adds nulls and parenting, precomps, expressions, 3D layers with a camera, pen masks, track mattes, corner pin and planar tracking, custom shaders, RAM preview, a graphics-card preview, AI background removal, 57 fonts and a sound-effects library. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and the phase reports — [`PHASE1`](docs/PHASE1.md), [`PHASE2`](docs/PHASE2.md), [`PHASE3`](docs/PHASE3.md), [`PHASE4`](docs/PHASE4.md) — for what works and the known limitations.
+<!-- Add a screenshot here: drop an image in docs/ and reference it, e.g. ![FlowCut](docs/screenshot.png) -->
+
+## Download
+
+Get the latest build from the [**Releases**](https://github.com/omarazeem482-coder/flowcut/releases) page:
+
+- **Most PCs (Intel/AMD):** `FlowCut-Setup-x64.exe`
+- **ARM PCs (Snapdragon, Surface Pro X):** `FlowCut-Setup-ARM64.exe`
+- **Portable (no install):** `FlowCut-x64.zip` — extract and run `FlowCut.exe`
+
+> **Note on the Windows warning:** FlowCut isn't code-signed yet, so Windows may show an "unknown publisher" warning or block it via Smart App Control. The project is applying to the [SignPath Foundation](https://signpath.org/) free signing program to fix this — see [Code signing](#code-signing) below.
+
+## Features
+
+- **Editing:** multi-track timeline, blade/slip/slide/roll tools, ripple edits, snapping, magnetic main track, transitions
+- **Motion graphics:** keyframes with a graph editor, text and shapes, 50+ effects, colour correction, pen masks, track mattes, speed ramps
+- **After Effects–style:** nulls and parenting, precomps, expressions, 3D layers with a camera, corner pin, planar tracking, custom shaders
+- **AI tools (on-device):** background removal, auto captions, voice cleanup, voice changer, smooth skin, silence and filler-word removal
+- **Text:** 1,900+ fonts, per-letter animators, curved text, letter spacing, text-to-speech
+- **Get tab:** link downloader (for content you own or have rights to), beat cuts, auto-ducking, voice-over, auto reframe for vertical video
+- **Export:** presets for YouTube, TikTok/Reels/Shorts, Instagram and ProRes, with hardware encoding (NVENC, AMF, Quick Sync)
+- **Performance:** GPU-accelerated preview, RAM preview, automatic proxies for heavy footage
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design, and the phase reports [`PHASE1`](docs/PHASE1.md), [`PHASE2`](docs/PHASE2.md), [`PHASE3`](docs/PHASE3.md), [`PHASE4`](docs/PHASE4.md) for what works and the known limitations.
 
 ## Requirements
 
