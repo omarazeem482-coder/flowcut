@@ -226,6 +226,12 @@ public sealed partial class MainWindow
             if (clip.Kind != ClipKind.Adjustment)
             {
                 p.Children.Add(Ui.Header("Transform"));
+                // One-click keyframe (CapCut style): captures the whole transform at the playhead.
+                var kf = new Button { Content = "◆ Add keyframe here", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 6) };
+                kf.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                ToolTipService.SetToolTip(kf, "Records the position, scale, rotation and opacity at the playhead. Move the playhead, change the clip, and press again to animate between them.");
+                kf.Click += (_, _) => _session.AddKeyframeAtPlayhead(id);
+                p.Children.Add(kf);
                 p.Children.Add(AnimRow(clip, Prop.X, "Position X", 1, -10000, 10000, 1, 0));
                 p.Children.Add(AnimRow(clip, Prop.Y, "Position Y", 1, -10000, 10000, 1, 0));
                 p.Children.Add(AnimRow(clip, Prop.Scale, "Scale %", 100, 0, 2000, 1, 1));

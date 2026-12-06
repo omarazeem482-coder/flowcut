@@ -356,6 +356,39 @@ public sealed class EditorSession
     /// <summary>Playhead time inside the clip (clamped), used for keyframing.</summary>
     public long LocalTime(Clip c) => Math.Clamp(Playhead - c.Start, 0, c.Duration);
 
+    /// <summary>The transform properties a one-click keyframe captures.</summary>
+    private static readonly string[] TransformProps = { Prop.X, Prop.Y, Prop.Scale, Prop.Rotation, Prop.Opacity };
+
+    /// <summary>True when the clip already has a transform keyframe at the playhead (so the button can toggle).</summary>
+    public bool HasKeyframeAtPlayhead(Guid clipId)
+    {
+        if (Sequence.Find(clipId) is not (Track, Clip c)) return false;
+        long t = LocalTime(c);
+        return TransformProps.Any(p => c.Keyframes.TryGetValue(p, out var ks) && ks.Any(k => Math.Abs(k.Time - t) <= Flicks.PerSecond / 20));
+    }
+
+    /// <summary>One-click keyframe: records the clip's current position, scale, rotation and opacity at the playhead.</summary>
+    public bool AddKeyframeAtPlayhead(Guid clipId) => Execute("Add keyframe", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        long t = Math.Clamp(Playhead - c.Start, 0, c.Duration);
+        foreach (var prop in TransformProps)
+            Animation.SetKey(c, prop, t, Animation.Value(c, prop, t), Flicks.PerSecond / 20);
+        return true;
+    });
+
+    /// <summary>Removes the transform keyframes at the playhead (the toggle-off of the keyframe button).</summary>
+    public bool RemoveKeyframeAtPlayhead(Guid clipId) => Execute("Remove keyframe", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        long t = Math.Clamp(Playhead - c.Start, 0, c.Duration), w = Flicks.PerSecond / 20;
+        bool any = false;
+        foreach (var prop in TransformProps)
+            if (c.Keyframes.TryGetValue(prop, out var ks))
+                any |= ks.RemoveAll(k => Math.Abs(k.Time - t) <= w) > 0;
+        return any;
+    });
+
     /// <summary>
     /// Sets a property like After Effects: if it is animated, a keyframe is added or updated at
     /// the playhead; otherwise the static value changes.
