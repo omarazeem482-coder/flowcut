@@ -67,6 +67,42 @@ public static class FilterPresets
             E(EffectType.ColorCorrect, ("contrast", 0.1)),
             E(EffectType.FilmGrain, ("amount", 0.1)),
         }),
+        new("tealorange", "Teal & orange", "Blockbuster look", () => new()
+        {
+            E(EffectType.ColorWheels, ("liftB", 0.05), ("gainR", 1.1), ("gainB", 0.92)),
+            E(EffectType.ColorCorrect, ("saturation", 0.1), ("contrast", 0.12)),
+        }),
+        new("clean", "Clean", "Natural, true colour", () => new()
+        {
+            E(EffectType.ColorCorrect, ("contrast", 0.06), ("saturation", 0.08), ("exposure", 0.05)),
+        }),
+        new("airy", "Bright & airy", "Light and soft", () => new()
+        {
+            E(EffectType.ColorCorrect, ("exposure", 0.25), ("contrast", -0.05), ("saturation", 0.05)),
+            E(EffectType.Levels, ("outBlack", 20)),
+        }),
+        new("pastel", "Pastel", "Gentle muted tones", () => new()
+        {
+            E(EffectType.ColorCorrect, ("saturation", -0.15), ("exposure", 0.1)),
+            E(EffectType.Tint, ("r", 255), ("g", 220), ("b", 235), ("amount", 0.12)),
+        }),
+        new("cyberpunk", "Cyberpunk", "Neon purple glow", () => new()
+        {
+            E(EffectType.Tint, ("r", 120), ("g", 80), ("b", 255), ("amount", 0.18)),
+            E(EffectType.ColorCorrect, ("contrast", 0.2), ("saturation", 0.3)),
+            E(EffectType.Glow, ("threshold", 0.6), ("radius", 20), ("intensity", 0.5)),
+        }),
+        new("autumn", "Autumn", "Warm amber tones", () => new()
+        {
+            E(EffectType.ColorCorrect, ("temperature", 0.3), ("saturation", 0.15)),
+            E(EffectType.Tint, ("r", 255), ("g", 160), ("b", 60), ("amount", 0.12)),
+        }),
+        new("dramatic", "Dramatic", "Deep, high contrast", () => new()
+        {
+            E(EffectType.ColorCorrect, ("contrast", 0.3), ("shadows", -0.25), ("saturation", 0.05)),
+            E(EffectType.ColorWheels, ("gainR", 1.05)),
+            E(EffectType.Vignette, ("amount", 0.5)),
+        }),
     };
 
     public const string Tag = "filter:";
