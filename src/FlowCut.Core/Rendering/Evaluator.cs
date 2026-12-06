@@ -310,6 +310,19 @@ public static class FrameEvaluator
                 double blur = cam.Aperture * Math.Abs(d - cam.Focus) / Math.Max(1, cam.Focus);
                 if (blur >= 0.3) effects.Add(new ResolvedEffect(EffectType.GaussianBlur, new Dictionary<string, double> { ["radius"] = Math.Min(blur, 150) }, null));
             }
+            // Scene light: shade the layer by how much it faces the light.
+            if (seq.Light.Enabled)
+            {
+                double stops = Lighting.ShadeStops(rx, ry, seq.Light);
+                if (Math.Abs(stops) > 0.002)
+                    effects.Add(new ResolvedEffect(EffectType.Exposure, new Dictionary<string, double> { ["stops"] = stops, ["offset"] = 0, ["gamma"] = 1 }, null));
+                if (c.CastShadow)
+                {
+                    var (sa, sd) = Lighting.Shadow(seq.Light, depth);
+                    shadow = new ResolvedEffect(EffectType.DropShadow, new Dictionary<string, double>
+                        { ["distance"] = sd, ["angle"] = sa, ["softness"] = 16, ["opacity"] = Math.Clamp(0.4 + seq.Light.Intensity * 0.3, 0, 0.85) }, null);
+                }
+            }
         }
 
         if (c.CornerPin && kind != LayerKind.Adjustment)

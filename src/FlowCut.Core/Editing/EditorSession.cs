@@ -367,6 +367,17 @@ public sealed class EditorSession
         return TransformProps.Any(p => c.Keyframes.TryGetValue(p, out var ks) && ks.Any(k => Math.Abs(k.Time - t) <= Flicks.PerSecond / 20));
     }
 
+    /// <summary>Adjusts the scene light used to shade 3D layers and cast their shadows.</summary>
+    public bool SetLight(string label, Action<SceneLight> change) => Execute(label, (_, seq) => { change(seq.Light); return true; }, mergeKey: "light:" + label);
+
+    /// <summary>Turns a 3D layer's cast shadow on or off.</summary>
+    public bool SetCastShadow(Guid clipId, bool on) => Execute(on ? "Cast shadow on" : "Cast shadow off", (_, seq) =>
+    {
+        if (seq.Find(clipId) is not (Track, Clip c)) return false;
+        c.CastShadow = on;
+        return true;
+    });
+
     /// <summary>One-click keyframe: records the clip's current position, scale, rotation and opacity at the playhead.</summary>
     public bool AddKeyframeAtPlayhead(Guid clipId) => Execute("Add keyframe", (_, seq) =>
     {

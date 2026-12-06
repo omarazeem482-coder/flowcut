@@ -135,6 +135,8 @@ public sealed class Clip
     /// <summary>Place the layer in 3D space (Z position, X/Y rotation, seen through the camera).</summary>
     public bool Is3D { get; set; }
     public bool FlipH { get; set; }
+    /// <summary>3D layer casts a shadow (direction from the scene light).</summary>
+    public bool CastShadow { get; set; }
     public bool FlipV { get; set; }
     /// <summary>Fill the canvas behind the clip with a blurred, zoomed copy of itself or a colour (vertical video from landscape).</summary>
     public BackgroundFill Background { get; set; }
@@ -232,6 +234,8 @@ public sealed class Sequence
     public string Background { get; set; } = "#000000";
     /// <summary>When on, the main video track never holds gaps (CapCut behaviour).</summary>
     public bool Magnetic { get; set; } = true;
+    /// <summary>Scene light for 3D layers (shading and cast-shadow direction).</summary>
+    public SceneLight Light { get; set; } = new();
     public List<Track> Tracks { get; set; } = new();
     /// <summary>Timeline markers (notes, beats). Clips snap to them.</summary>
     public List<Marker> Markers { get; set; } = new();

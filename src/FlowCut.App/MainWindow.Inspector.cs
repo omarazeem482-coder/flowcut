@@ -298,7 +298,8 @@ public sealed partial class MainWindow
                         p.Children.Add(AnimRow(clip, Prop.Z, "Position Z", 1, -20000, 20000, 1, 0));
                         p.Children.Add(AnimRow(clip, Prop.RotationX, "X rotation °", 1, -3600, 3600, 1, 1));
                         p.Children.Add(AnimRow(clip, Prop.RotationY, "Y rotation °", 1, -3600, 3600, 1, 1));
-                        p.Children.Add(Note("Bigger Z is farther away. Add a Camera from Elements to fly around your 3D layers."));
+                        p.Children.Add(Ui.Row("Cast shadow", Switch(clip.CastShadow, on => _session.SetCastShadow(id, on))));
+                        p.Children.Add(Note("Bigger Z is farther away. Add a Camera from Elements to fly around your 3D layers. Turn on the 3D Light (deselect everything) so lighting and shadows show."));
                     }
                 }
                 // Parenting: follow another layer (often a null object).
@@ -945,6 +946,20 @@ public sealed partial class MainWindow
 
         p.Children.Add(Ui.Header("Timeline"));
         p.Children.Add(Ui.Row("Magnetic", Switch(seq.Magnetic, on => { if (on != _session.Sequence.Magnetic) _session.SetMagnetic(on); })));
+
+        p.Children.Add(Ui.Header("3D Light"));
+        p.Children.Add(Ui.Row("Enable", Switch(seq.Light.Enabled, on => _session.SetLight("Enable light", l => l.Enabled = on))));
+        void LightSlider(string label, double value, double min, double max, double step, Action<SceneLight, double> set)
+        {
+            var sl = Ui.Slider(value, min, max, step);
+            sl.ValueChanged += (_, e) => FromInspector(() => _session.SetLight(label, l => set(l, e.NewValue)));
+            p.Children.Add(Ui.Row(label, sl));
+        }
+        LightSlider("Direction °", seq.Light.Azimuth, 0, 360, 1, (l, v) => l.Azimuth = v);
+        LightSlider("Height °", seq.Light.Elevation, 0, 90, 1, (l, v) => l.Elevation = v);
+        LightSlider("Intensity", seq.Light.Intensity, 0, 2, 0.05, (l, v) => l.Intensity = v);
+        LightSlider("Ambient", seq.Light.Ambient, 0, 1, 0.05, (l, v) => l.Ambient = v);
+        p.Children.Add(Note("Shades your 3D layers so they brighten and darken as they rotate. Turn on \"Cast shadow\" on a 3D clip to add its shadow."));
         int clips = seq.Tracks.Sum(t => t.Clips.Count);
         p.Children.Add(Note($"{clips} clip{(clips == 1 ? "" : "s")} on {seq.Tracks.Count} tracks · {Timecode.Short(seq.Duration)} long"));
         p.Children.Add(Note("Select a clip on the timeline to animate it, add effects and masks, change its speed or add a transition."));
