@@ -194,6 +194,8 @@ public sealed partial class MainWindow : Window
             else foreach (var x in candidates) _recovery.Discard(x.ProjectId);
         }
         if (path != null) await OpenPathAsync(path);
+        // Open on the home screen when there's nothing to edit yet.
+        if (_session.FilePath == null && !_session.Sequence.Tracks.Any(t => t.Clips.Count > 0)) ShowHome();
         _autosave.Start();
     }
 

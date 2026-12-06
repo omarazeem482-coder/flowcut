@@ -34,6 +34,8 @@
             </StackPanel>
             <MenuBar Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                 <MenuBarItem Title="File">
+                    <MenuFlyoutItem Text="Home" Click="Home_Click" />
+                    <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="New project" Click="New_Click" />
                     <MenuFlyoutItem Text="Open…" Click="Open_Click" />
                     <MenuFlyoutSubItem x:Name="RecentMenu" Text="Open recent" />
@@ -255,5 +257,8 @@
                 <views:TimelineView x:Name="Timeline" Grid.Row="1" />
             </Grid>
         </Border>
+
+        <!-- ============================ Home / Start screen ============================ -->
+        <Grid x:Name="HomeHost" Grid.Row="1" Grid.RowSpan="3" Background="#FF0B0B0F" Visibility="Collapsed" />
     </Grid>
 </Window>
