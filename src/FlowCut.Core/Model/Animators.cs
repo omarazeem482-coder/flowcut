@@ -313,6 +313,37 @@ public static class AnimatorCombos
             new Part(AnimatorType.Spin, new[] { ("speed", 60.0) }),
             new Part(AnimatorType.Shimmer, new[] { ("amount", 20.0), ("speed", 1.2) }),
         }),
+        new("earthquake", "Earthquake (beat)", "Violent shake on the beat.", new[]
+        {
+            new Part(AnimatorType.Shake, new[] { ("amount", 24.0), ("speed", 18.0) }, Reactive: true),
+        }),
+        new("jelly", "Jelly", "Wobbles and sways like jelly.", new[]
+        {
+            new Part(AnimatorType.Wobble, new[] { ("amount", 12.0), ("speed", 2.4) }),
+            new Part(AnimatorType.Pendulum, new[] { ("angle", 6.0), ("speed", 2.0) }),
+        }),
+        new("ghost", "Ghost", "Fades in and out while drifting up.", new[]
+        {
+            new Part(AnimatorType.Shimmer, new[] { ("amount", 60.0), ("speed", 0.8) }),
+            new Part(AnimatorType.Float, new[] { ("distance", 18.0), ("speed", 0.4) }),
+        }),
+        new("vinyl", "Vinyl", "Steady record spin.", new[]
+        {
+            new Part(AnimatorType.Spin, new[] { ("speed", 33.0) }),
+        }),
+        new("nervous", "Nervous", "Tiny constant jitter.", new[]
+        {
+            new Part(AnimatorType.Jitter, new[] { ("amount", 5.0), ("speed", 22.0) }),
+        }),
+        new("stickerpop", "Sticker pop (beat)", "Pops bigger on every beat.", new[]
+        {
+            new Part(AnimatorType.Pulse, new[] { ("amount", 22.0), ("speed", 2.0) }, Reactive: true),
+        }),
+        new("boat", "Boat", "Gentle rocking, like on water.", new[]
+        {
+            new Part(AnimatorType.Rock, new[] { ("angle", 6.0), ("speed", 0.5) }),
+            new Part(AnimatorType.Bob, new[] { ("height", 10.0), ("speed", 0.5) }),
+        }),
     };
 
     public static Combo? Find(string id) => All.FirstOrDefault(c => c.Id == id);

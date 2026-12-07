@@ -49,13 +49,18 @@ public static class ExportPresets
     {
         new("yt4k", "YouTube 4K", 3840, 2160, VideoCodec.H264, 45, 384, "mp4"),
         new("yt1080", "YouTube 1080p", 1920, 1080, VideoCodec.H264, 12, 320, "mp4"),
+        new("yt1440", "YouTube 1440p", 2560, 1440, VideoCodec.H264, 20, 320, "mp4"),
+        new("yt720", "YouTube 720p", 1280, 720, VideoCodec.H264, 6, 256, "mp4"),
         new("tiktok", "TikTok / Reels / Shorts", 1080, 1920, VideoCodec.H264, 10, 256, "mp4"),
         new("igsq", "Instagram square", 1080, 1080, VideoCodec.H264, 8, 256, "mp4"),
         new("ig45", "Instagram 4:5", 1080, 1350, VideoCodec.H264, 8, 256, "mp4"),
+        new("x", "X / Twitter", 1280, 720, VideoCodec.H264, 6, 256, "mp4"),
+        new("small", "Small file (720p, for Discord/email)", 1280, 720, VideoCodec.H264, 3, 160, "mp4"),
         new("hevc4k", "4K HEVC (smaller files)", 3840, 2160, VideoCodec.HEVC, 25, 320, "mp4"),
         new("prores", "ProRes 422 HQ master", 1920, 1080, VideoCodec.ProRes422HQ, 0, 1536, "mov"),
         new("alpha", "Transparent overlay (ProRes 4444)", 1920, 1080, VideoCodec.ProRes4444, 0, 1536, "mov"),
         new("gif", "GIF (480p, 15 fps)", 854, 480, VideoCodec.Gif, 0, 0, "gif", new FrameRate(15, 1)),
+        new("gifhq", "GIF (720p, 20 fps)", 1280, 720, VideoCodec.Gif, 0, 0, "gif", new FrameRate(20, 1)),
     };
 
     public static ExportPreset? Find(string id) => All.FirstOrDefault(p => p.Id == id);
