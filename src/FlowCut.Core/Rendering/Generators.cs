@@ -57,6 +57,23 @@ public static class ShapeRasterizer
                 poly[i] = (Math.Sin(a) * hw * k, -Math.Cos(a) * hh * k);
             }
         }
+        else if (s.Type == ShapeType.Heart)
+        {
+            const int n = 72;
+            poly = new (double, double)[n];
+            for (int i = 0; i < n; i++)
+            {
+                double a = i * 2 * Math.PI / n;
+                double hx = 16 * Math.Pow(Math.Sin(a), 3);
+                double hy = 13 * Math.Cos(a) - 5 * Math.Cos(2 * a) - 2 * Math.Cos(3 * a) - Math.Cos(4 * a);
+                poly[i] = (hx / 16 * hw, -hy / 17 * hh); // +Y is down; point of the heart at the bottom
+            }
+        }
+        else if (s.Type == ShapeType.Arrow)
+        {
+            (double, double)[] unit = { (-1, -0.33), (0.2, -0.33), (0.2, -0.66), (1, 0), (0.2, 0.66), (0.2, 0.33), (-1, 0.33) };
+            poly = unit.Select(pt => (pt.Item1 * hw, pt.Item2 * hh)).ToArray();
+        }
         // Gradient fill colours.
         uint fill2 = s.Fill2 is { Length: > 0 } f2 ? FrameEvaluator.ParseColor(f2) : fill;
         bool grad = fill2 != fill;
@@ -79,7 +96,7 @@ public static class ShapeRasterizer
                     float a = (float)Math.Clamp(sw / 2 + 0.5 - Math.Abs(d), 0, 1);
                     if (a > 0 && trimmed)
                     {
-                        double u = s.Type is ShapeType.Ellipse or ShapeType.Polygon or ShapeType.Star ? EllipseParam(px, py) : RectParam(px, py, hw, hh);
+                        double u = s.Type is ShapeType.Ellipse or ShapeType.Polygon or ShapeType.Star or ShapeType.Heart or ShapeType.Arrow ? EllipseParam(px, py) : RectParam(px, py, hw, hh);
                         if (u < t0 || u > t1) a = 0;
                     }
                     if (a > 0) Over(row, x * 4, stroke, a);

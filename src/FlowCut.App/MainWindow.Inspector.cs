@@ -611,7 +611,7 @@ public sealed partial class MainWindow
     {
         var id = clip.Id; var s = clip.Shape!;
         p.Children.Add(Ui.Header("Shape"));
-        var type = Ui.Combo(new[] { (ShapeType.Rectangle, "Rectangle"), (ShapeType.RoundedRectangle, "Rounded rectangle"), (ShapeType.Ellipse, "Ellipse"), (ShapeType.Polygon, "Polygon"), (ShapeType.Star, "Star") }, s.Type);
+        var type = Ui.Combo(new[] { (ShapeType.Rectangle, "Rectangle"), (ShapeType.RoundedRectangle, "Rounded rectangle"), (ShapeType.Ellipse, "Ellipse"), (ShapeType.Polygon, "Polygon"), (ShapeType.Star, "Star"), (ShapeType.Heart, "Heart"), (ShapeType.Arrow, "Arrow") }, s.Type);
         type.SelectionChanged += (_, _) => _session.UpdateClip(id, "Shape type", c => c.Shape!.Type = Ui.Selected<ShapeType>(type));
         p.Children.Add(Ui.Row("Type", type));
         p.Children.Add(Ui.Row("Width", Num(s.Width, 1, 8000, 2, 0, v => _session.UpdateClip(id, "Shape width", c => c.Shape!.Width = v))));

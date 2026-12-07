@@ -480,7 +480,7 @@ public sealed class TextLayer
     public TextLayer Clone() => (TextLayer)MemberwiseClone();
 }
 
-public enum ShapeType { Rectangle, RoundedRectangle, Ellipse, Polygon, Star }
+public enum ShapeType { Rectangle, RoundedRectangle, Ellipse, Polygon, Star, Heart, Arrow }
 
 public sealed class ShapeLayer
 {
