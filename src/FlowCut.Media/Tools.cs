@@ -326,16 +326,34 @@ public sealed class Transcriber
         using var doc = JsonDocument.Parse(json);
         var res = new List<Word>();
         if (!doc.RootElement.TryGetProperty("transcription", out var tr)) return res;
+        // Non-speech labels come through as [Music], [Applause], (music)... and, with word-level tokens (-ml 1),
+        // get split into "[", "Music", "]". Track bracket depth so every piece of a bracketed tag is dropped,
+        // not just the one starting with "[".
+        int depth = 0;
         foreach (var seg in tr.EnumerateArray())
         {
             var text = seg.GetProperty("text").GetString() ?? "";
-            if (text.Trim().Length == 0 || text.Trim().StartsWith('[')) continue; // [BLANK_AUDIO], [Music] …
+            var trimmed = text.Trim();
+            if (trimmed.Length == 0) continue;
+
+            bool hadBracket = trimmed.IndexOfAny(new[] { '[', ']', '(', ')' }) >= 0;
+            foreach (var c in trimmed)
+            {
+                if (c is '[' or '(') depth++;
+                else if (c is ']' or ')') depth = Math.Max(0, depth - 1);
+            }
+            if (depth > 0 || hadBracket) continue; // inside or part of a [Music]/(applause) tag
+
+            // Strip the musical-note glyphs whisper wraps singing in, keeping the lyrics between them.
+            var clean = trimmed.Trim('\u266a', '\u266b', '\u2669', '\u266c', '\u2668').Trim();
+            if (clean.Length == 0) continue;
+
             var off = seg.GetProperty("offsets");
             double s = off.GetProperty("from").GetDouble() / 1000, e = off.GetProperty("to").GetDouble() / 1000;
             // whisper splits some words into pieces without a leading space; join them back.
-            if (res.Count > 0 && !text.StartsWith(' ') && !text.StartsWith(' '))
-                res[^1] = res[^1] with { Text = res[^1].Text + text, End = e };
-            else res.Add(new Word(text.Trim(), s, e));
+            if (res.Count > 0 && !text.StartsWith(' '))
+                res[^1] = res[^1] with { Text = res[^1].Text + clean, End = e };
+            else res.Add(new Word(clean, s, e));
         }
         return res;
     }
