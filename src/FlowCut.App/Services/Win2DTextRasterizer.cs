@@ -100,7 +100,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                     DrawLayout(ds, lt, t, scale, new Vector2(ox, oy + i * lineH + (float)((1 - e) * lineH * 0.6)), fill, (float)e);
                 }
             }
-            else if ((PerLetter(t.Animator) && (t.Animator == TextAnimator.WaveLoop || progress < 1)) || Math.Abs(t.Curve) > 0.5)
+            else if ((PerLetter(t.Animator) && (IsLoop(t.Animator) || progress < 1)) || Math.Abs(t.Curve) > 0.5)
             {
                 DrawLetters(ds, full, format, t, scale, new Vector2(ox, oy), fill, progress);
             }
@@ -155,7 +155,10 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
     }
 
     private static bool PerLetter(TextAnimator a) => a is TextAnimator.BounceLetters or TextAnimator.PopLetters or TextAnimator.RotateLetters
-        or TextAnimator.BlurLetters or TextAnimator.DropLetters or TextAnimator.WaveLoop;
+        or TextAnimator.BlurLetters or TextAnimator.DropLetters or TextAnimator.WaveLoop
+        or TextAnimator.ZoomLetters or TextAnimator.SlideLetters or TextAnimator.FloatLoop or TextAnimator.SwayLoop or TextAnimator.PulseLoop;
+
+    private static bool IsLoop(TextAnimator a) => a is TextAnimator.WaveLoop or TextAnimator.FloatLoop or TextAnimator.SwayLoop or TextAnimator.PulseLoop;
 
     /// <summary>
     /// Per-letter animation: every letter (or word, for joined scripts like Arabic, whose letters must stay
@@ -192,7 +195,7 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
             // Staggered: each unit takes 35% of the animation time, starting one after another.
             double startAt = n == 1 ? 0 : i / (double)(n - 1) * 0.65;
             double u = PerLetter(t.Animator) ? Math.Clamp((progress - startAt) / 0.35, 0, 1) : 1;
-            float dy = 0, sc = 1, rot = 0, blur = 0, op = 1;
+            float dy = 0, dx = 0, sc = 1, rot = 0, blur = 0, op = 1;
             switch (t.Animator)
             {
                 case TextAnimator.BounceLetters: dy = (float)((1 - Animation.Ease(EasingKind.Bounce, u)) * -size * 0.9); op = (float)Math.Min(1, u * 4); break;
@@ -201,12 +204,17 @@ public sealed class Win2DTextRasterizer : ITextRasterizer
                 case TextAnimator.BlurLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); blur = (float)((1 - e) * size * 0.35); op = (float)e; sc = (float)(1.25 - 0.25 * e); break; }
                 case TextAnimator.DropLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); dy = (float)((1 - e) * -size * 1.6); op = (float)e; break; }
                 case TextAnimator.WaveLoop: dy = (float)(Math.Sin(progress * 5 - i * 0.55) * size * 0.12); break;
+                case TextAnimator.ZoomLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); sc = (float)(1.9 - 0.9 * e); op = (float)Math.Min(1, u * 3); break; }
+                case TextAnimator.SlideLetters: { double e = Animation.Ease(EasingKind.EaseOut, u); dx = (float)((1 - e) * size * 0.9); op = (float)e; break; }
+                case TextAnimator.FloatLoop: dy = (float)(Math.Sin(progress * 3 - i * 0.4) * size * 0.1); break;
+                case TextAnimator.SwayLoop: rot = (float)(Math.Sin(progress * 3 - i * 0.4) * 8); break;
+                case TextAnimator.PulseLoop: sc = (float)(1 + Math.Sin(progress * 4 - i * 0.3) * 0.08); break;
             }
             if (op <= 0.003f || sc <= 0.003f) continue;
             using var unit = new CanvasTextLayout(ds, text.Substring(start, len), unitFormat, 100000, 100000) { Options = CanvasDrawTextOptions.EnableColorFont };
             var pos = new Vector2(origin.X + (float)r.X, origin.Y + (float)r.Y);
             var centre = pos + new Vector2((float)r.Width / 2, (float)r.Height / 2);
-            var shift = new Vector2(0, dy);
+            var shift = new Vector2(dx, dy);
             if (arcR > 0)
             {
                 double a = (r.X + r.Width / 2 - midX) / arcR, sgn = Math.Sign(bend);

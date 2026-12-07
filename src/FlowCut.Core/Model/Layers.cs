@@ -450,6 +450,10 @@ public enum TextAnimator
     BounceLetters, PopLetters, RotateLetters, BlurLetters, DropLetters,
     /// <summary>Letters bob up and down in a wave for the whole clip.</summary>
     WaveLoop,
+    // More per-letter intros.
+    ZoomLetters, SlideLetters,
+    // More loops (play for the whole clip).
+    FloatLoop, SwayLoop, PulseLoop,
 }
 
 public sealed class TextLayer
