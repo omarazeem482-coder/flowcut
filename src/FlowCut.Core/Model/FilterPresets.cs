@@ -103,6 +103,50 @@ public static class FilterPresets
             E(EffectType.ColorWheels, ("gainR", 1.05)),
             E(EffectType.Vignette, ("amount", 0.5)),
         }),
+        new("goldenhour", "Golden hour", "Warm sunset glow", () => new()
+        {
+            E(EffectType.ColorCorrect, ("temperature", 0.35), ("exposure", 0.1), ("saturation", 0.1)),
+            E(EffectType.Tint, ("r", 255), ("g", 180), ("b", 90), ("amount", 0.14)),
+            E(EffectType.Glow, ("threshold", 0.7), ("radius", 16), ("intensity", 0.25)),
+        }),
+        new("moodyblue", "Moody blue", "Cold, cinematic shadows", () => new()
+        {
+            E(EffectType.ColorWheels, ("liftB", 0.06), ("gainB", 1.08), ("gainR", 0.95)),
+            E(EffectType.ColorCorrect, ("temperature", -0.25), ("contrast", 0.15), ("saturation", -0.05)),
+        }),
+        new("bleach", "Bleach bypass", "Desaturated, high contrast", () => new()
+        {
+            E(EffectType.ColorCorrect, ("saturation", -0.45), ("contrast", 0.3)),
+            E(EffectType.Levels, ("outBlack", 12)),
+        }),
+        new("crossprocess", "Cross process", "Green shadows, yellow highs", () => new()
+        {
+            E(EffectType.ColorWheels, ("liftG", 0.05), ("gainR", 1.06), ("gainB", 0.9)),
+            E(EffectType.ColorCorrect, ("contrast", 0.18), ("saturation", 0.2)),
+        }),
+        new("retrowarm", "Retro warm", "70s warm fade", () => new()
+        {
+            E(EffectType.Levels, ("outBlack", 28)),
+            E(EffectType.ColorCorrect, ("temperature", 0.28), ("saturation", -0.1)),
+            E(EffectType.Tint, ("r", 255), ("g", 200), ("b", 150), ("amount", 0.12)),
+            E(EffectType.FilmGrain, ("amount", 0.08)),
+        }),
+        new("cleanwhite", "Clean white", "Bright, crisp, airy", () => new()
+        {
+            E(EffectType.ColorCorrect, ("exposure", 0.3), ("contrast", 0.05), ("saturation", -0.05), ("temperature", -0.05)),
+            E(EffectType.Levels, ("outWhite", 255), ("outBlack", 16)),
+        }),
+        new("horror", "Horror", "Sickly green and dark", () => new()
+        {
+            E(EffectType.ColorWheels, ("gainG", 1.08), ("gainR", 0.9)),
+            E(EffectType.ColorCorrect, ("contrast", 0.25), ("shadows", -0.3), ("saturation", -0.2)),
+            E(EffectType.Vignette, ("amount", 0.6)),
+        }),
+        new("candy", "Candy", "Punchy pink pop", () => new()
+        {
+            E(EffectType.ColorCorrect, ("saturation", 0.35), ("contrast", 0.1), ("exposure", 0.08)),
+            E(EffectType.Tint, ("r", 255), ("g", 150), ("b", 210), ("amount", 0.1)),
+        }),
     };
 
     public const string Tag = "filter:";
