@@ -5,7 +5,7 @@ namespace FlowCut.Core.Model;
 
 public enum TrackKind { Video, Audio }
 public enum MediaKind { Video, Audio, Image }
-public enum BlendMode { Normal, Add, Multiply, Screen, Overlay, Darken, Lighten, SoftLight, Difference }
+public enum BlendMode { Normal, Add, Multiply, Screen, Overlay, Darken, Lighten, SoftLight, Difference, HardLight, ColorDodge, ColorBurn, Exclusion, LinearBurn, Subtract }
 public enum TransitionType
 {
     CrossDissolve, DipToBlack, DipToWhite, Wipe, Slide, Push,

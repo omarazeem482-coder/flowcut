@@ -491,6 +491,12 @@ public sealed class CpuCompositor : ICompositor
         BlendMode.Lighten => Math.Max(s, d),
         BlendMode.SoftLight => SoftLight(s / 255f, d / 255f) * 255f,
         BlendMode.Difference => Math.Abs(s - d),
+        BlendMode.HardLight => s < 128 ? 2 * s * d / 255f : 255f - 2 * (255f - s) * (255f - d) / 255f,
+        BlendMode.ColorDodge => s >= 255f ? 255f : Math.Min(255f, d * 255f / (255f - s)),
+        BlendMode.ColorBurn => s <= 0f ? 0f : 255f - Math.Min(255f, (255f - d) * 255f / s),
+        BlendMode.Exclusion => s + d - 2 * s * d / 255f,
+        BlendMode.LinearBurn => Math.Max(0f, s + d - 255f),
+        BlendMode.Subtract => Math.Max(0f, d - s),
         _ => s,
     };
 
