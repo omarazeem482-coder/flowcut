@@ -511,7 +511,7 @@ public sealed class ShapeLayer
     public ShapeLayer Clone() => (ShapeLayer)MemberwiseClone();
 }
 
-public enum ParticlePreset { Snow, Sparks, Dust, Confetti, Bubbles }
+public enum ParticlePreset { Snow, Sparks, Dust, Confetti, Bubbles, Rain, Fire, Smoke, Stars, Leaves, Embers }
 
 public sealed class ParticleLayer
 {

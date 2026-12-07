@@ -188,6 +188,7 @@ public static class ShapeRasterizer
 public static class ParticleRenderer
 {
     private static readonly uint[] ConfettiColors = { 0xFFFF4D6D, 0xFFFFC83D, 0xFF4CC2FF, 0xFF5BD69B, 0xFFB05CF0, 0xFFFFFFFF };
+    private static readonly uint[] LeafColors = { 0xFFC2581E, 0xFFE08A2A, 0xFFB7892A, 0xFF8A6D1E, 0xFF6E8B3D };
 
     public static BgraFrame Render(ParticleLayer p, int width, int height, double scale, long localTime)
     {
@@ -195,7 +196,7 @@ public static class ParticleRenderer
         double t = Flicks.ToSeconds(localTime);
         double rate = Math.Clamp(p.Rate, 0, 2000);
         if (rate <= 0) return f;
-        double life = p.Preset switch { ParticlePreset.Sparks => 1.6, ParticlePreset.Dust => 8, ParticlePreset.Bubbles => 6, _ => 7 } / Math.Max(0.1, p.Speed);
+        double life = p.Preset switch { ParticlePreset.Sparks => 1.6, ParticlePreset.Dust => 8, ParticlePreset.Bubbles => 6, ParticlePreset.Rain => 1.2, ParticlePreset.Fire => 1.5, ParticlePreset.Smoke => 5, ParticlePreset.Stars => 3, ParticlePreset.Leaves => 9, ParticlePreset.Embers => 4, _ => 7 } / Math.Max(0.1, p.Speed);
         long first = (long)Math.Floor((t - life) * rate), last = (long)Math.Floor(t * rate);
         double W = width, H = height, S = scale * p.Size;
         for (long i = Math.Max(first, -(long)(life * rate)); i <= last; i++)
@@ -241,6 +242,48 @@ public static class ParticleRenderer
                 {
                     double x = r1 * W + Math.Sin(age * 1.5 + r2 * 6) * 25 * S, y = H + 30 * S - age * (50 + r2 * 60) * sp * scale;
                     ShapeRasterizer.Splat(f, x, y, (6 + r3 * 14) * S, 0xFFBFE8FF, 0.45 * Fade(u));
+                    break;
+                }
+                case ParticlePreset.Rain:
+                {
+                    double x = r1 * W + age * 20 * S, y = -20 * S + age * (700 + r2 * 300) * sp * scale;
+                    if (y > H + 20) continue;
+                    ShapeRasterizer.Splat(f, x, y, (1 + r3) * S, 0xFFBFD8FF, 0.5 * Fade(u), square: true, rot: 1.5);
+                    break;
+                }
+                case ParticlePreset.Fire:
+                {
+                    double x = r1 * W + Math.Sin(age * 8 + r2 * 6) * 10 * S, y = H + 10 * S - age * (110 + r2 * 130) * sp * scale;
+                    uint col = u < 0.3 ? 0xFFFFE08Au : u < 0.6 ? 0xFFFF7A1Au : 0xFFD23C1Au;
+                    ShapeRasterizer.Splat(f, x, y, (5 + r3 * 6) * S * (1 - u * 0.6), col, Fade(u));
+                    break;
+                }
+                case ParticlePreset.Smoke:
+                {
+                    double x = r1 * W + Math.Sin(age * 0.6 + r2 * 6) * 30 * S, y = H + 10 * S - age * (40 + r2 * 40) * sp * scale;
+                    ShapeRasterizer.Splat(f, x, y, (4 + age * 12) * S, 0xFF9A9AA2, 0.28 * Fade(u));
+                    break;
+                }
+                case ParticlePreset.Stars:
+                {
+                    double x = r1 * W, y = r2 * H;
+                    double tw = 0.25 + 0.75 * Math.Abs(Math.Sin(age * 3 + r3 * 6.28));
+                    ShapeRasterizer.Splat(f, x, y, (1 + r3 * 2.5) * S, r4 < 0.5 ? 0xFFFFFFFFu : 0xFFFFF2B0u, tw * Fade(u));
+                    break;
+                }
+                case ParticlePreset.Leaves:
+                {
+                    double x = r1 * W + Math.Sin(age * 1.2 + r2 * 6) * 60 * S, y = -20 * S + age * (55 + r2 * 55) * sp * scale;
+                    if (y > H + 20) continue;
+                    var col = LeafColors[(int)(r3 * LeafColors.Length) % LeafColors.Length];
+                    ShapeRasterizer.Splat(f, x, y, (5 + r4 * 5) * S, col, Fade(u), square: true, rot: age * (2 + r4 * 4));
+                    break;
+                }
+                case ParticlePreset.Embers:
+                {
+                    double x = r1 * W + Math.Sin(age * 2 + r2 * 6) * 20 * S, y = H + 10 * S - age * (60 + r2 * 90) * sp * scale;
+                    double flick = 0.6 + 0.4 * Math.Abs(Math.Sin(age * 10 + r3 * 6));
+                    ShapeRasterizer.Splat(f, x, y, (1.5 + r4 * 2) * S, r3 < 0.5 ? 0xFFFF7A1Au : 0xFFFFB347u, flick * Fade(u));
                     break;
                 }
             }
