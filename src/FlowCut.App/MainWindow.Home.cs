@@ -117,10 +117,10 @@ public sealed partial class MainWindow
         }
         else
         {
-            var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 180, ItemHeight = 150 };
+            var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 172, ItemHeight = 212 };
             foreach (var path in recents)
             {
-                var thumb = new Border { Height = 100, Background = Brush("#1A1A22"), CornerRadius = new CornerRadius(10) };
+                var thumb = new Border { Width = 160, Height = 160, Background = Brush("#1A1A22"), CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left };
                 thumb.Child = new FontIcon { Glyph = "", FontSize = 26, Foreground = Brush("#55556A"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 var card = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 12, 12) };
                 card.Children.Add(thumb);
