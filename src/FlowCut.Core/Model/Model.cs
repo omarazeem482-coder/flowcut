@@ -17,7 +17,8 @@ public enum TransitionType
     DiamondWipe, StarWipe, HeartWipe, CrossWipe, ClockWipe, BarnDoors, BarnDoorsVertical, SplitDiagonal,
     BlindsHorizontal, BlindsVertical, CheckerWipe, DotsWipe, ZigZagWipe, SpiralWipe, PixelDissolve, BoxIn, BoxOut,
     WaveWipe, DiagonalWipe, TriangleWipe, HexagonWipe, RaysWipe, SquaresWipe,
-    CircleWipe, RippleWipe, WindmillWipe, FanWipe, DiamondGridWipe, ChevronWipe, LinesWipe,
+    CircleWipe, RippleWipe, WindmillWipe, FanWipe, DiamondGridWipe, ChevronWipe,
+    RadialBarsWipe, BoxGridWipe, PlusGridWipe, SwirlWipe, CrossHatchWipe, LinesWipe,
     // More camera / basic moves
     Pixelate, Blink, Stretch, BounceIn, RotateZoom,
 }

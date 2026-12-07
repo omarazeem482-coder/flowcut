@@ -691,6 +691,11 @@ public sealed record WipePattern(TransitionType Shape, double Progress, int Dire
             TransitionType.FanWipe => Math.Abs(th) / Math.PI,
             TransitionType.DiamondGridWipe => (Math.Abs(Frac(u * 8) - 0.5) + Math.Abs(Frac(v * 8 / aspect) - 0.5)) * 1.3 * 0.7 + u * 0.3,
             TransitionType.ChevronWipe => u * 0.7 + Math.Abs(Frac(v * 6) - 0.5) * 0.6,
+            TransitionType.RadialBarsWipe => Frac((th / (2 * Math.PI) + 1) * 6),
+            TransitionType.BoxGridWipe => Math.Max(Math.Abs(Frac(u * 5) - 0.5), Math.Abs(Frac(v * 5 / aspect) - 0.5)) * 2,
+            TransitionType.PlusGridWipe => Math.Min(Math.Abs(Frac(u * 6) - 0.5), Math.Abs(Frac(v * 6 / aspect) - 0.5)) * 2,
+            TransitionType.SwirlWipe => Frac(th / (2 * Math.PI) + 1 - r / rmax * 2.5) * 0.4 + r / rmax * 0.6,
+            TransitionType.CrossHatchWipe => Math.Min(Frac(u * 10), Frac(v * 10 / aspect)),
             TransitionType.LinesWipe => u * 0.6 + (Noise.Hash2(0, (int)(v * 30), 5) + 1) / 2 * 0.4,
             _ => u,
         };
